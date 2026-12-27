@@ -563,7 +563,7 @@ pub fn freeThread(self: *Process, target_thread_handle: Handle) !void {
             if (prev) |p| {
                 p.next = target_thread_capability.next;
             } else {
-                self.process_caps_head = target_thread_capability.next;
+                self.thread_caps_head = target_thread_capability.next;
             }
             break;
         }
