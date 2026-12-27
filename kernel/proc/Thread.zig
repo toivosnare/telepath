@@ -227,10 +227,12 @@ pub fn synchronize(self: *Thread, signals: []libt.syscall.WakeSignal, events: []
     if (events.len > max_wait_nodes)
         return error.InvalidParameter;
 
-    // TODO: Make sure reading the signal fields do not trap.
     var waken_thread_count: usize = 0;
-    for (signals) |signal|
+    for (signals) |*user_signal| {
+        var signal: libt.syscall.WakeSignal = undefined;
+        try self.process.copyFromUser(mem.asBytes(&signal), @intFromPtr(user_signal));
         waken_thread_count += try proc.Futex.wake(self, @intFromPtr(signal.address), signal.count);
+    }
 
     defer {
         self.waitRemove();
@@ -238,12 +240,13 @@ pub fn synchronize(self: *Thread, signals: []libt.syscall.WakeSignal, events: []
         wakeHarts(waken_thread_count);
     }
 
-    // TODO: Make sure reading the event fields do not trap.
     self.wait_events = events;
-    for (0.., self.wait_events, self.waitNodes()) |event_index, *event, *node| {
+    for (0.., self.wait_events, self.waitNodes()) |event_index, *user_event, *node| {
         node.result = null;
         node.payload = .{ .none = {} };
 
+        var event: libt.syscall.WaitEvent = undefined;
+        try self.process.copyFromUser(mem.asBytes(&event), @intFromPtr(user_event));
         const result_or_error = if (event.tag == .futex) blk: {
             const virtual_address = @intFromPtr(event.payload.futex.address);
             const expected_value = event.payload.futex.expected_value;
@@ -259,11 +262,11 @@ pub fn synchronize(self: *Thread, signals: []libt.syscall.WakeSignal, events: []
         };
         if (result_or_error) |res| {
             if (res) |r| {
-                event.result = r;
+                try self.process.copyToUser(@intFromPtr(&user_event.result), mem.asBytes(&r));
                 return event_index;
             }
         } else |err| {
-            event.result = libt.syscall.packResult(err);
+            try self.process.copyToUser(@intFromPtr(&user_event.result), mem.asBytes(&libt.syscall.packResult(err)));
             return event_index;
         }
     }
@@ -389,8 +392,7 @@ pub fn waitCopyResult(self: *Thread) void {
 
     for (0.., self.waitNodes(), self.wait_events) |index, *node, *event| {
         if (node.result) |r| {
-            event.result = r;
-            self.context.a0 = index;
+            self.context.a0 = if (self.process.copyToUser(@intFromPtr(&event.result), mem.asBytes(&r))) index else |err| libt.syscall.packResult(err);
             break;
         }
     }
@@ -416,7 +418,7 @@ pub fn ack(self: *Thread, source: u32) void {
     proc.interrupt.complete(self, source);
 }
 
-pub fn handlePageFault(self: *Thread, faulting_address: VirtualAddress, kind: Process.PageFaultKind) noreturn {
+pub fn handlePageFault(self: *Thread, faulting_address: VirtualAddress, kind: Process.AccessKind) noreturn {
     if (self.process.handlePageFault(faulting_address, kind)) {
         scheduler.scheduleCurrent(self);
     } else {

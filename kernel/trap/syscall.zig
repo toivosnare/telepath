@@ -1,6 +1,7 @@
 const std = @import("std");
 const log = std.log.scoped(.@"trap.syscall");
 const math = std.math;
+const mem = std.mem;
 const libt = @import("libt");
 const syscall = libt.syscall;
 const Handle = libt.Handle;
@@ -141,7 +142,7 @@ pub fn regionRead(thread: *Thread) RegionReadError!usize {
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
     defer owner_process.unref(thread);
-    try owner_process.readRegion(target_region_handle, to, offset, length);
+    try owner_process.readRegion(target_region_handle, calling_process, to, offset, length);
     return 0;
 }
 
@@ -157,7 +158,7 @@ pub fn regionWrite(thread: *Thread) RegionWriteError!usize {
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
     defer owner_process.unref(thread);
-    try owner_process.writeRegion(target_region_handle, from, offset, length);
+    try owner_process.writeRegion(target_region_handle, calling_process, from, offset, length);
     return 0;
 }
 
@@ -265,18 +266,8 @@ pub fn synchronize(thread: *Thread) SynchronizeError!usize {
     const events_int = thread.context.a4;
     const timeout_us = thread.context.a5;
 
-    const signals_start: ?[*]libt.syscall.WakeSignal = @ptrFromInt(signals_int);
-    const signals: []libt.syscall.WakeSignal = if (signals_start) |start|
-        start[0..signals_count]
-    else
-        &.{};
-
-    const events_start: ?[*]libt.syscall.WaitEvent = @ptrFromInt(events_int);
-    const events: []libt.syscall.WaitEvent = if (events_start) |start|
-        start[0..events_count]
-    else
-        &.{};
-
+    const signals = try userSlice(syscall.WakeSignal, signals_int, signals_count);
+    const events = try userSlice(syscall.WaitEvent, events_int, events_count);
     return thread.synchronize(signals, events, timeout_us);
 }
 
@@ -286,6 +277,15 @@ pub fn ack(thread: *Thread) AckError!usize {
     const source = math.cast(u32, thread.context.a1) orelse return error.InvalidParameter;
     thread.ack(source);
     return 0;
+}
+
+/// The elements must be accessed with Process.copyFromUser and Process.copyToUser.
+fn userSlice(comptime T: type, address: usize, len: usize) ![]T {
+    if (address == 0)
+        return &.{};
+    if (!mem.isAligned(address, @alignOf(T)))
+        return error.InvalidParameter;
+    return @as([*]T, @ptrFromInt(address))[0..len];
 }
 
 fn usizeFromHandle(handle: Handle) usize {

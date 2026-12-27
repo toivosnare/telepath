@@ -111,34 +111,14 @@ pub fn index(self: *const Region) Index {
     return self - &table[0];
 }
 
-pub fn read(self: *Region, to: UserVirtualAddress, offset: usize, length: usize) !void {
-    if (offset + length > self.sizeInBytes())
+/// Returns a part of the region as mapped in the kernel.
+pub fn slice(self: *Region, offset: usize, length: usize) ![]u8 {
+    // Only RAM is mapped in the kernel.
+    if (self.mmio)
         return error.InvalidParameter;
-    if (to > mm.user_virtual_end)
+    if (offset +| length > self.sizeInBytes())
         return error.InvalidParameter;
-    if (to + length > mm.user_virtual_end)
-        return error.InvalidParameter;
-
-    var dest: []u8 = undefined;
-    dest.ptr = @ptrFromInt(to);
-    dest.len = length;
-    const source = mm.logicalFromPhysical(mem.sliceAsBytes(self.allocation).ptr) + offset;
-    @memcpy(dest, source);
-}
-
-pub fn write(self: *Region, from: UserVirtualAddress, offset: usize, length: usize) !void {
-    if (offset + length > self.sizeInBytes())
-        return error.InvalidParameter;
-    if (from > mm.user_virtual_end)
-        return error.InvalidParameter;
-    if (from + length > mm.user_virtual_end)
-        return error.InvalidParameter;
-
-    const dest = mm.logicalFromPhysical(mem.sliceAsBytes(self.allocation).ptr) + offset;
-    var source: []u8 = undefined;
-    source.ptr = @ptrFromInt(from);
-    source.len = length;
-    @memcpy(dest, source);
+    return mm.logicalFromPhysical(mem.sliceAsBytes(self.allocation).ptr)[offset..][0..length];
 }
 
 pub fn fromIndex(idx: Index) !*Region {

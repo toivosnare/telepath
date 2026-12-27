@@ -19,9 +19,6 @@ pub fn init() void {
         .base = @intCast(@intFromPtr(&handleTrap) >> 2),
     });
     enableInterrupts();
-
-    // Some syscalls need to access user space memory.
-    riscv.sstatus.set(.sum);
 }
 
 pub inline fn enableInterrupts() void {

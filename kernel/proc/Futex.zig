@@ -62,20 +62,21 @@ pub fn wait(thread: *Thread, wait_node: *WaitNode, virtual_address: VirtualAddre
         return error.InvalidParameter;
     }
 
-    // TODO: Make sure the mapping is in the page table before trying to load the actual value.
-    const physical_address = thread.process.page_table.translate(virtual_address) catch {
-        log.warn("Thread id={d} tried to wait on address=0x{x} which is not mapped", .{ thread.id, virtual_address });
-        return error.InvalidParameter;
-    };
+    const process = thread.process;
+    process.lock.lock();
+    defer process.lock.unlock();
+
+    const memory = try process.userMemory(virtual_address, .load);
+    const physical_address = mm.physicalFromLogical(@intFromPtr(memory.ptr));
 
     const bucket = bucketOf(physical_address);
     bucket.lock.lock();
     defer bucket.lock.unlock();
 
-    const ptr = @as(*u32, @ptrFromInt(virtual_address));
-    const actual_value = ptr.*;
+    const ptr: *const u32 = @alignCast(@ptrCast(memory.ptr));
+    const actual_value = @atomicLoad(u32, ptr, .seq_cst);
     if (actual_value != expected_value) {
-        log.debug("Thread id={d} expected {*} to be {d} whereas the actual value is {d}", .{ thread.id, ptr, expected_value, actual_value });
+        log.debug("Thread id={d} expected 0x{x} to be {d} whereas the actual value is {d}", .{ thread.id, virtual_address, expected_value, actual_value });
         return error.WouldBlock;
     }
 
@@ -117,9 +118,13 @@ pub fn wake(thread: *Thread, virtual_address: VirtualAddress, count: usize) !usi
         log.warn("Thread id={d} tried to wake on address=0x0", .{thread.id});
         return error.InvalidParameter;
     }
-    const physical_address = thread.process.page_table.translate(virtual_address) catch {
-        log.warn("Thread id={d} tried to wake on address=0x{x} which is not mapped", .{ thread.id, virtual_address });
-        return error.InvalidParameter;
+    const physical_address = blk: {
+        const process = thread.process;
+        process.lock.lock();
+        defer process.lock.unlock();
+
+        const memory = try process.userMemory(virtual_address, .load);
+        break :blk mm.physicalFromLogical(@intFromPtr(memory.ptr));
     };
 
     log.debug("Thread id={d} waking {d} waiters on Futex address=0x{x}", .{ thread.id, count, physical_address });

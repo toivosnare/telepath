@@ -509,24 +509,26 @@ pub fn unmapRegion(self: *Process, virtual_address: UserVirtualAddress) !Handle 
     return region_capability.toHandle();
 }
 
-pub fn readRegion(self: *Process, target_region_handle: Handle, to: UserVirtualAddress, offset: usize, length: usize) !void {
-    self.lock.lock();
-    defer self.lock.unlock();
-
-    const target_region_capability = try Capability.get(target_region_handle, self);
-    const target_region = try target_region_capability.region();
-    // TODO: Make sure the destination buffer is mapped in the page table.
-    try target_region.read(to, offset, length);
+pub fn readRegion(self: *Process, target_region_handle: Handle, current_process: *Process, to: UserVirtualAddress, offset: usize, length: usize) !void {
+    const target_region = try self.refRegion(target_region_handle);
+    defer target_region.unref();
+    try current_process.copyToUser(to, try target_region.slice(offset, length));
 }
 
-pub fn writeRegion(self: *Process, target_region_handle: Handle, from: UserVirtualAddress, offset: usize, length: usize) !void {
+pub fn writeRegion(self: *Process, target_region_handle: Handle, current_process: *Process, from: UserVirtualAddress, offset: usize, length: usize) !void {
+    const target_region = try self.refRegion(target_region_handle);
+    defer target_region.unref();
+    try current_process.copyFromUser(try target_region.slice(offset, length), from);
+}
+
+fn refRegion(self: *Process, region_handle: Handle) !*Region {
     self.lock.lock();
     defer self.lock.unlock();
 
-    const target_region_capability = try Capability.get(target_region_handle, self);
-    const target_region = try target_region_capability.region();
-    // TODO: Make sure the source buffer is mapped in the page table.
-    try target_region.write(from, offset, length);
+    const region_capability = try Capability.get(region_handle, self);
+    const region = try region_capability.region();
+    region.ref();
+    return region;
 }
 
 pub fn refCountRegion(self: *Process, target_region_handle: Handle) !usize {
@@ -706,51 +708,84 @@ pub fn killThread(self: *Process, target_thread_handle: Handle, current_thread: 
     target_thread.kill(current_thread, exit_code);
 }
 
-pub const PageFaultKind = enum { load, store, execute };
-pub fn handlePageFault(self: *Process, faulting_address: VirtualAddress, kind: PageFaultKind) bool {
+pub const AccessKind = enum { load, store, execute };
+
+pub fn handlePageFault(self: *Process, faulting_address: VirtualAddress, kind: AccessKind) bool {
     self.lock.lock();
     defer self.lock.unlock();
 
-    if (faulting_address >= mm.user_virtual_end)
-        @panic("non user virtual address faulting");
-
     log.debug("Process id={d} handling page fault for address 0x{x}", .{ self.id, faulting_address });
 
+    const region_cap = self.findRegion(faulting_address, kind) orelse return false;
+    const corresponding_address = region_cap.contains(faulting_address) catch unreachable;
+    const virtual: ConstPagePtr = @ptrFromInt(mem.alignBackward(UserVirtualAddress, faulting_address, @sizeOf(Page)));
+    const physical: ConstPageFramePtr = @ptrFromInt(mem.alignBackward(PhysicalAddress, corresponding_address, @sizeOf(Page)));
+    self.page_table.map(virtual, physical, .{
+        .valid = true,
+        .readable = region_cap.permissions.read,
+        .writable = region_cap.permissions.write,
+        .executable = region_cap.permissions.execute,
+        .user = true,
+        .global = false,
+    }) catch @panic("OOM");
+    riscv.@"sfence.vma"(faulting_address, null);
+    return true;
+}
+
+pub fn copyFromUser(self: *Process, to: []u8, from: UserVirtualAddress) !void {
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    var copied: usize = 0;
+    while (copied < to.len) {
+        const source = try self.userMemory(from +| copied, .load);
+        const length = @min(source.len, to.len - copied);
+        _ = memmove(to[copied..].ptr, source.ptr, length);
+        copied += length;
+    }
+}
+
+pub fn copyToUser(self: *Process, to: UserVirtualAddress, from: []const u8) !void {
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    var copied: usize = 0;
+    while (copied < from.len) {
+        const dest = try self.userMemory(to +| copied, .store);
+        const length = @min(dest.len, from.len - copied);
+        _ = memmove(dest.ptr, from[copied..].ptr, length);
+        copied += length;
+    }
+}
+
+// From compiler_rt. The buffers can overlap if a process copies a region to its
+// own mapping of it, which @memcpy does not allow.
+extern fn memmove(dest: [*]u8, source: [*]const u8, length: usize) [*]u8;
+
+/// Returns the memory from the address to the end of its region, as mapped in
+/// the kernel. The process lock must be held while using it.
+pub fn userMemory(self: *Process, address: UserVirtualAddress, kind: AccessKind) ![]u8 {
+    const region_cap = self.findRegion(address, kind) orelse return error.InvalidParameter;
+    const region = region_cap.object.region;
+    const offset = address - region_cap.start_address.?;
+    return region.slice(offset, region.sizeInBytes() - offset);
+}
+
+/// Finds the mapped region that contains the address and allows the access.
+fn findRegion(self: *Process, address: VirtualAddress, kind: AccessKind) ?*Capability {
     var region_cap: ?*Capability = self.mapped_region_caps_head;
     while (region_cap) |rc| : (region_cap = rc.next) {
-        assert(rc.start_address != null);
-        if (rc.contains(faulting_address)) |corresponding_address| {
-            if (kind == .load and !rc.permissions.read) {
-                log.warn("Process id={d} tried to read from address 0x{x} where it has no read permission", .{ self.id, faulting_address });
-                break;
-            }
-            if (kind == .store and !rc.permissions.write) {
-                log.warn("Process id={d} tried to write to address 0x{x} where it has no write permission", .{ self.id, faulting_address });
-                break;
-            }
-            if (kind == .execute and !rc.permissions.execute) {
-                log.warn("Process id={d} tried to execute from address 0x{x} where it has no execute permission", .{ self.id, faulting_address });
-                break;
-            }
-
-            const virtual: ConstPagePtr = @ptrFromInt(mem.alignBackward(UserVirtualAddress, faulting_address, @sizeOf(Page)));
-            const physical: ConstPageFramePtr = @ptrFromInt(mem.alignBackward(PhysicalAddress, corresponding_address, @sizeOf(Page)));
-            self.page_table.map(virtual, physical, .{
-                .valid = true,
-                .readable = rc.permissions.read,
-                .writable = rc.permissions.write,
-                .executable = rc.permissions.execute,
-                .user = true,
-                .global = false,
-            }) catch @panic("OOM");
-            riscv.@"sfence.vma"(faulting_address, null);
-            return true;
-        } else |err| switch (err) {
-            error.InvalidType => @panic(""),
-            error.No => continue,
-        }
-    } else {
-        log.warn("Process id={d} tried to access unmapped address 0x{x}", .{ self.id, faulting_address });
+        _ = rc.contains(address) catch continue;
+        const allowed = switch (kind) {
+            .load => rc.permissions.read,
+            .store => rc.permissions.write,
+            .execute => rc.permissions.execute,
+        };
+        if (allowed)
+            return rc;
+        log.warn("Process id={d} has no {s} permission for address 0x{x}", .{ self.id, @tagName(kind), address });
+        return null;
     }
-    return false;
+    log.warn("Process id={d} tried to access unmapped address 0x{x}", .{ self.id, address });
+    return null;
 }
