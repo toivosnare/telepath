@@ -71,6 +71,11 @@ handleTrap:
 	sd t0, 0(a0)
 	csrr t0, sscratch
 	sd t0, 80(a0)
+	csrr t0, fcsr
+	sd t0, 520(a0)
+	.irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+	fsd f\n, (264 + 8 * \n)(a0)
+	.endr
 1:
 	auipc sp, %pcrel_hi(kernel_stack)
 	addi sp, sp, %pcrel_lo(1b)
@@ -87,6 +92,11 @@ returnToUserspace:
 	csrw sscratch, a0
 	ld t0, 0(a0)
 	csrw sepc, t0
+	ld t0, 520(a0)
+	csrw fcsr, t0
+	.irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+	fld f\n, (264 + 8 * \n)(a0)
+	.endr
 	ld ra, 8(a0)
 	ld sp, 16(a0)
 	ld gp, 24(a0)

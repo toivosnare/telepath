@@ -88,6 +88,8 @@ pub const Context = extern struct {
     t5: usize,
     t6: usize,
     hart_index: proc.Hart.Index,
+    f: [32]u64,
+    fcsr: usize,
 
     pub fn thread(self: *Context) *Thread {
         return @fieldParentPtr("context", self);
