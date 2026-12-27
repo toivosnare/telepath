@@ -245,7 +245,7 @@ pub fn synchronize(self: *Thread, signals: []libt.syscall.WakeSignal, events: []
     defer {
         self.waitRemove();
         self.waitClear();
-        wakeHarts(waken_thread_count);
+        scheduler.wakeHarts(waken_thread_count);
     }
 
     self.wait_events = events;
@@ -292,29 +292,13 @@ pub fn synchronize(self: *Thread, signals: []libt.syscall.WakeSignal, events: []
     self.lock.unlock();
 
     // One of the waken threads can be run on this hart so do not wake up an extra hart.
-    wakeHarts(waken_thread_count -| 1);
+    scheduler.wakeHarts(waken_thread_count -| 1);
 
     log.debug("Thread id={d} is waiting with {d} events", .{ self.id, events.len });
     scheduler.scheduleNext(null, hart_index);
 }
 
-fn wakeHarts(max_amount: usize) void {
-    var amount: usize = 0;
-    var hart_mask: usize = 0;
-    for (proc.harts) |*hart| {
-        if (amount == max_amount)
-            break;
-        if (hart.idling) {
-            hart.idling = false;
-            hart_mask |= @as(usize, 1) << @intCast(hart.id);
-            amount += 1;
-        }
-    }
-    if (amount != 0)
-        sendIPI(hart_mask);
-}
-
-fn sendIPI(hart_mask: usize) void {
+pub fn sendIPI(hart_mask: usize) void {
     sbi.ipi.sendIPI(.{ .mask = .{
         .mask = hart_mask,
         .base = 0,

@@ -37,6 +37,7 @@ pub fn startTimer(hart_index: Hart.Index, next_timeout: u64) void {
 
 pub fn schedule(current_thread: ?*Thread, next_thread: *Thread, hart_index: Hart.Index) noreturn {
     log.debug("Scheduling Thread id={d} on hart index={d}", .{ next_thread.id, hart_index });
+    proc.harts[hart_index].idling = false;
     switchContext(current_thread, next_thread, hart_index);
     if (current_thread == null)
         riscv.sstatus.clear(.spp);
@@ -68,11 +69,13 @@ pub fn scheduleNext(current_thread: ?*Thread, hart_index: Hart.Index) noreturn {
                 assert(queue.head == null);
                 queue.tail = null;
             }
+            proc.harts[hart_index].idling = false;
             lock.unlock();
             switchContext(current_thread, head, hart_index);
             break head;
         }
     } else blk: {
+        proc.harts[hart_index].idling = current_thread == null;
         lock.unlock();
         break :blk current_thread;
     };
@@ -83,7 +86,6 @@ pub fn scheduleNext(current_thread: ?*Thread, hart_index: Hart.Index) noreturn {
     } else {
         const old_process = switchPageTable(&proc.process_table[0].process, hart_index);
         old_process.unref(null);
-        proc.harts[hart_index].idling = true;
         idle(@intFromPtr(&mm.kernel_stack) + (hart_index + 1) * entry.kernel_stack_size_per_hart, hart_index);
     }
 }
@@ -118,6 +120,7 @@ fn switchContext(current_thread: ?*Thread, next_thread: *Thread, hart_index: Har
         if (current.checkAlive()) {
             enqueue(current);
             current.lock.unlock();
+            wakeHarts(1);
         }
     }
 }
@@ -156,6 +159,25 @@ pub fn enqueue(thread: *Thread) void {
 
     thread.scheduler_next = null;
     thread.state = .ready;
+}
+
+pub fn wakeHarts(max_amount: usize) void {
+    lock.lock();
+    defer lock.unlock();
+
+    var amount: usize = 0;
+    var hart_mask: usize = 0;
+    for (proc.harts) |*hart| {
+        if (amount == max_amount)
+            break;
+        if (hart.idling) {
+            hart.idling = false;
+            hart_mask |= @as(usize, 1) << @intCast(hart.id);
+            amount += 1;
+        }
+    }
+    if (amount != 0)
+        Thread.sendIPI(hart_mask);
 }
 
 pub fn remove(thread: *Thread) void {
