@@ -61,6 +61,14 @@ pub const Plic = extern struct {
     }
 
     pub fn complete(self: *volatile Plic, hart_id: Hart.Id, source: u32) void {
+        enables_lock.lock();
+        defer enables_lock.unlock();
+
+        // The PLIC ignores the completion if the source is disabled.
+        const word = &self.enables[hart_id * 2 + 1][source / 32];
+        const enables = word.*;
+        word.* = enables | (@as(u32, 1) << @intCast(source % 32));
         self.contexts[hart_id * 2 + 1].claim_complete = source;
+        word.* = enables;
     }
 };
