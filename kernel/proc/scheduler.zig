@@ -29,12 +29,15 @@ const Queue = struct {
 var lock: Spinlock = .{};
 var queues: [priority_level_count]Queue = [_]Queue{.{}} ** priority_level_count;
 
+pub fn startTimer() void {
+    sbi.time.setTimer(riscv.time.read() + proc.ticks_per_us * quantum_us);
+}
+
 pub fn schedule(current_thread: ?*Thread, next_thread: *Thread, hart_index: Hart.Index) noreturn {
     log.debug("Scheduling Thread id={d} on hart index={d}", .{ next_thread.id, hart_index });
     switchContext(current_thread, next_thread, hart_index);
     if (current_thread == null)
         riscv.sstatus.clear(.spp);
-    sbi.time.setTimer(riscv.time.read() + proc.ticks_per_us * quantum_us);
     returnToUserspace(&next_thread.context);
 }
 
@@ -72,7 +75,6 @@ pub fn scheduleNext(current_thread: ?*Thread, hart_index: Hart.Index) noreturn {
         priority -= 1;
     };
 
-    sbi.time.setTimer(riscv.time.read() + proc.ticks_per_us * quantum_us);
     if (next_thread) |nt| {
         riscv.sstatus.clear(.spp);
         returnToUserspace(&nt.context);

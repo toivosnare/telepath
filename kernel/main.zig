@@ -267,6 +267,7 @@ export fn main(hart_index: Hart.Index) noreturn {
         _ = harts_ready.fetchAdd(1, .monotonic);
         while (harts_ready.load(.monotonic) < proc.harts.len) {}
     }
+    proc.scheduler.startTimer();
     proc.scheduler.scheduleNext(null, hart_index);
 }
 
