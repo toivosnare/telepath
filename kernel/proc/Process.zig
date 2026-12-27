@@ -215,6 +215,10 @@ pub fn allocateRegion(
     permissions: libt.syscall.RegionPermissions,
     physical_address: PhysicalAddress,
 ) !Handle {
+    // RISC-V has no write-only pages.
+    if (permissions.write and !permissions.read)
+        return error.InvalidParameter;
+
     self.lock.lock();
     defer self.lock.unlock();
 
@@ -279,6 +283,9 @@ pub fn shareRegion(
     recipient_process: *Process,
     permissions: libt.syscall.RegionPermissions,
 ) !Handle {
+    if (permissions.write and !permissions.read)
+        return error.InvalidParameter;
+
     const target_region: *Region = blk: {
         self.lock.lock();
         defer self.lock.unlock();
