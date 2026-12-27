@@ -11,6 +11,7 @@ const mm = @import("../mm.zig");
 const PhysicalPageNumber = mm.PhysicalPageNumber;
 const proc = @import("../proc.zig");
 const Hart = proc.Hart;
+const Process = proc.Process;
 const Thread = proc.Thread;
 
 const quantum_us: usize = 50_000;
@@ -76,6 +77,8 @@ pub fn scheduleNext(current_thread: ?*Thread, hart_index: Hart.Index) noreturn {
         riscv.sstatus.clear(.spp);
         returnToUserspace(&nt.context);
     } else {
+        const old_process = switchPageTable(&proc.process_table[0].process, hart_index);
+        old_process.unref();
         proc.harts[hart_index].idling = true;
         idle(@intFromPtr(&mm.kernel_stack) + (hart_index + 1) * entry.kernel_stack_size_per_hart, hart_index);
     }
@@ -94,17 +97,16 @@ fn switchContext(current_thread: ?*Thread, next_thread: *Thread, hart_index: Har
     next_thread.state = .running;
     next_thread.context.hart_index = hart_index;
 
-    if (current_thread == null or current_thread.?.process != next_thread.process) {
-        riscv.satp.write(.{
-            .ppn = @bitCast(PhysicalPageNumber.fromPageTable(next_thread.process.page_table)),
-            .asid = @intCast(next_thread.process.id),
-            .mode = .sv39,
-        });
-        riscv.@"sfence.vma"(null, null);
-    }
+    const old_process = if (current_thread == null or current_thread.?.process != next_thread.process)
+        switchPageTable(next_thread.process, hart_index)
+    else
+        null;
     next_thread.waitCopyResult();
 
     next_thread.lock.unlock();
+
+    if (old_process) |op|
+        op.unref();
 
     if (current_thread) |current| {
         current.lock.lock();
@@ -113,6 +115,21 @@ fn switchContext(current_thread: ?*Thread, next_thread: *Thread, hart_index: Har
             current.lock.unlock();
         }
     }
+}
+
+/// Returns the previous process. The caller must release the reference to it.
+fn switchPageTable(process: *Process, hart_index: Hart.Index) *Process {
+    process.ref();
+    riscv.satp.write(.{
+        .ppn = @bitCast(PhysicalPageNumber.fromPageTable(process.page_table)),
+        .asid = @intCast(process.id),
+        .mode = .sv39,
+    });
+    riscv.@"sfence.vma"(null, null);
+
+    const hart = &proc.harts[hart_index];
+    defer hart.process = process;
+    return hart.process;
 }
 
 extern fn returnToUserspace(context: *Thread.Context) noreturn;

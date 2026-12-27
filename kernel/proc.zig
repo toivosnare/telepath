@@ -21,6 +21,8 @@ pub const interrupt = @import("proc/interrupt.zig");
 pub const Hart = extern struct {
     id: Id,
     idling: bool,
+    /// The process whose page table is in use. The hart holds a reference to it.
+    process: *Process,
 
     pub const Id = usize;
     pub const Index = usize;
@@ -62,7 +64,8 @@ pub fn init() !*Process {
 
     const init_process = &process_table[0].process;
     init_process.id = 1;
-    init_process.ref_count = .init(0);
+    // The kernel keeps a reference because idle harts use the init page table.
+    init_process.ref_count = .init(1);
     init_process.page_table = @ptrCast(try mm.page_allocator.allocate(0));
     init_process.process_caps_head = null;
     init_process.unmapped_region_caps_head = null;
@@ -98,6 +101,10 @@ pub fn onAddressTranslationEnabled() void {
 
     const init_process = &process_table[0].process;
     init_process.page_table = mm.logicalFromPhysical(init_process.page_table);
+    for (harts) |*hart| {
+        init_process.ref();
+        hart.process = init_process;
+    }
     assert(init_process.process_caps_head == null);
     assert(init_process.unmapped_region_caps_head == null);
 
