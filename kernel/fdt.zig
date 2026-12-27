@@ -68,10 +68,11 @@ pub fn parse(fdt_physical_start: PhysicalAddress) ParseResult {
             .Prop => |p| {
                 switch (state) {
                     .chosen => {
+                        // The initrd addresses can be either 32 or 64 bits wide. Read the low 32 bits.
                         if (mem.eql(u8, p.name, "linux,initrd-start")) {
-                            initrd_start = mem.bigToNative(u32, @as(*const u32, @ptrCast(@alignCast(p.value[4..8]))).*);
+                            initrd_start = mem.bigToNative(u32, @as(*const u32, @ptrCast(@alignCast(p.value[p.value.len - 4 ..][0..4]))).*);
                         } else if (mem.eql(u8, p.name, "linux,initrd-end")) {
-                            initrd_end = mem.bigToNative(u32, @as(*const u32, @ptrCast(@alignCast(p.value[4..8]))).*);
+                            initrd_end = mem.bigToNative(u32, @as(*const u32, @ptrCast(@alignCast(p.value[p.value.len - 4 ..][0..4]))).*);
                         }
                     },
                     .memory => {
