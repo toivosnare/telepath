@@ -8,7 +8,7 @@ Telepath is an Operating System prototype for the RISC-V ISA (RV64G) with:
 - Capability-based security
 - Symmetric multiprocessing (SMP)
 - Pre-emptive multitasking
-- Round-robin scheduling
+- Priority-based scheduling (round-robin within each priority level)
 - Futex support
 
 ## Building
