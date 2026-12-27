@@ -275,7 +275,7 @@ pub const AckError = syscall.AckError;
 pub fn ack(thread: *Thread) AckError!usize {
     log.debug("ack", .{});
     const source = math.cast(u32, thread.context.a1) orelse return error.InvalidParameter;
-    thread.ack(source);
+    try thread.ack(source);
     return 0;
 }
 

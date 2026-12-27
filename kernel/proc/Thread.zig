@@ -10,6 +10,7 @@ const Handle = libt.Handle;
 const mm = @import("../mm.zig");
 const PhysicalAddress = mm.PhysicalAddress;
 const VirtualAddress = mm.VirtualAddress;
+const trap = @import("../trap.zig");
 const proc = @import("../proc.zig");
 const scheduler = proc.scheduler;
 const Process = proc.Process;
@@ -336,7 +337,10 @@ fn waitThread(self: *Thread, wait_node: *WaitNode, thread_handle: Handle) !?usiz
     return null;
 }
 
-fn waitInterrupt(self: *Thread, wait_node: *WaitNode, source: u32) ?usize {
+fn waitInterrupt(self: *Thread, wait_node: *WaitNode, source: u32) !?usize {
+    if (!trap.Plic.isValidSource(source))
+        return error.InvalidParameter;
+
     log.debug("Thread id={d} waiting on interrupt source=0x{x}", .{ self.id, source });
     const hart_index = self.context.hart_index;
     wait_node.payload = .{ .interrupt = .{ .source = source, .next = null } };
@@ -414,7 +418,10 @@ fn waitNodes(self: *Thread) []WaitNode {
     return (&self.wait_nodes)[0..self.wait_events.len];
 }
 
-pub fn ack(self: *Thread, source: u32) void {
+pub fn ack(self: *Thread, source: u32) !void {
+    if (!trap.Plic.isValidSource(source))
+        return error.InvalidParameter;
+
     proc.interrupt.complete(self, source);
 }
 

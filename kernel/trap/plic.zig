@@ -30,6 +30,10 @@ pub const Plic = extern struct {
         assert(@sizeOf(Plic) == 0x4_000_000);
     }
 
+    pub fn isValidSource(source: u32) bool {
+        return source != 0 and source < source_count;
+    }
+
     pub fn setPriority(self: *volatile Plic, source: u32, priority: u32) void {
         self.priorities[source] = priority;
     }
