@@ -443,7 +443,7 @@ fn mapRegionAt(self: *Process, region_capability: *Capability, address: UserVirt
 
     // Check that the region mapping fits between the prev_cap and next_cap.
     const region = region_capability.object.region;
-    const region_end = address + region.sizeInBytes();
+    const region_end = address +| region.sizeInBytes();
     if (prev_cap) |pc| {
         if (pc.start_address.? + prev_size > address) {
             log.warn("Process id={d} map failed because address space is reserved", .{self.id});

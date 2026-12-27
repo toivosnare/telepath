@@ -32,6 +32,9 @@ pub fn init() void {
 
 pub fn allocate(size: usize, physical_address: PhysicalAddress) !*Region {
     log.debug("Allocating Region of size {d}", .{size});
+    if (size == 0 or size > mm.user_virtual_end / @sizeOf(Page))
+        return error.InvalidParameter;
+
     const region = for (&table) |*r| {
         if (!r.lock.tryLock())
             continue;
@@ -54,6 +57,10 @@ pub fn allocate(size: usize, physical_address: PhysicalAddress) !*Region {
     } else {
         if (!std.mem.isAligned(physical_address, @sizeOf(Page))) {
             log.warn("Requested Region physical address (0x{x}) is not aligned to a page boundary", .{physical_address});
+            return error.InvalidParameter;
+        }
+        if (physical_address +| size * @sizeOf(Page) > mm.physical_end) {
+            log.warn("Requested Region physical address (0x{x}) is too large", .{physical_address});
             return error.InvalidParameter;
         }
         region.allocation.ptr = @ptrFromInt(physical_address);

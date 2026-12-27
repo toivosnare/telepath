@@ -165,6 +165,7 @@ pub const PhysicalPageNumber = packed struct(u44) {
 
 pub var ram_physical_slice: PageFrameSlice = undefined;
 pub const user_virtual_end: UserVirtualAddress = libt.address_space_end;
+pub const physical_end: PhysicalAddress = 1 << 56;
 pub const logical_start: LogicalAddress = 0xFFFFFFC000000000;
 pub var logical_size: usize = undefined; // In pages.
 pub var logical_offset: usize = 0;
