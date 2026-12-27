@@ -56,6 +56,10 @@ pub fn check(thread: ?*Thread, idle_hart_index: Hart.Index) noreturn {
     const hart_id = proc.harts[hart_index].id;
     const source = trap.plic.claim(hart_id);
 
+    // The waiter was removed before the interrupt was claimed.
+    if (source == 0)
+        proc.scheduler.scheduleNext(thread, hart_index);
+
     const bucket = bucketOf(source);
 
     outer: while (true) {
@@ -92,7 +96,12 @@ pub fn check(thread: ?*Thread, idle_hart_index: Hart.Index) noreturn {
             owner.waitComplete(c, 0);
             proc.scheduler.schedule(thread, owner, hart_index);
         }
-        @panic("no interrupt handler");
+
+        // The waiter was removed after the interrupt was claimed. Complete it so
+        // that it can be received again.
+        trap.plic.complete(hart_id, source);
+        bucket.lock.unlock();
+        proc.scheduler.scheduleNext(thread, hart_index);
     }
 }
 
