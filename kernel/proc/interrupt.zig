@@ -85,10 +85,11 @@ pub fn check(thread: ?*Thread, idle_hart_index: Hart.Index) noreturn {
             } else {
                 bucket.head = c.payload.interrupt.next;
             }
-            owner.waitComplete(c, 0);
             trap.plic.disable(hart_id, source);
             trap.disableInterrupts();
             bucket.lock.unlock();
+
+            owner.waitComplete(c, 0);
             proc.scheduler.schedule(thread, owner, hart_index);
         }
         @panic("no interrupt handler");
