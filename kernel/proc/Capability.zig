@@ -12,7 +12,8 @@ const UserVirtualAddress = mm.UserVirtualAddress;
 const PhysicalAddress = mm.PhysicalAddress;
 const Capability = @This();
 
-owner: *Process,
+/// Null if the capability is free.
+owner: ?*Process,
 permissions: Permissions,
 object: Object,
 /// Only relevant for region capabilities.
@@ -63,7 +64,7 @@ pub fn init() void {
     var i: usize = 1;
     while (i < max_capabilities) : (i += 1) {
         const cap = &table[i];
-        cap.owner = undefined;
+        cap.owner = null;
         cap.permissions = .{};
         cap.object = .{ .none = {} };
         cap.start_address = null;
@@ -77,7 +78,7 @@ pub fn init() void {
 
     // Handle 0 is always special self process capability.
     const self_cap = &table[0];
-    self_cap.owner = undefined;
+    self_cap.owner = null;
     self_cap.permissions = Permissions.all;
     // FIXME: compiler bug???
     // self_cap.object = .{ .self = {} };
@@ -112,7 +113,7 @@ pub fn free(capability: *Capability) void {
     free_list_lock.lock();
     defer free_list_lock.unlock();
 
-    capability.owner = undefined;
+    capability.owner = null;
     capability.object = .{ .none = {} };
     capability.start_address = null;
     capability.next = free_list_head;

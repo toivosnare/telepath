@@ -111,7 +111,7 @@ pub fn onAddressTranslationEnabled() void {
     init_process.mapped_region_caps_head = mm.kernelVirtualFromPhysical(init_process.mapped_region_caps_head.?);
     var region_cap: *Capability = init_process.mapped_region_caps_head.?;
     while (true) {
-        region_cap.owner = mm.kernelVirtualFromPhysical(region_cap.owner);
+        region_cap.owner = mm.kernelVirtualFromPhysical(region_cap.owner.?);
         region_cap.object.region = mm.kernelVirtualFromPhysical(region_cap.object.region);
         if (region_cap.next) |next| {
             region_cap.next = mm.kernelVirtualFromPhysical(next);
@@ -123,7 +123,7 @@ pub fn onAddressTranslationEnabled() void {
 
     init_process.thread_caps_head = mm.kernelVirtualFromPhysical(init_process.thread_caps_head.?);
     const init_thread_capability = init_process.thread_caps_head.?;
-    init_thread_capability.owner = mm.kernelVirtualFromPhysical(init_thread_capability.owner);
+    init_thread_capability.owner = mm.kernelVirtualFromPhysical(init_thread_capability.owner.?);
     init_thread_capability.object.thread = mm.kernelVirtualFromPhysical(init_thread_capability.object.thread);
     assert(init_thread_capability.next == null);
 
