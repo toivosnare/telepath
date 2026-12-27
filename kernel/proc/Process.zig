@@ -3,6 +3,7 @@ const atomic = std.atomic;
 const log = std.log.scoped(.@"proc.Process");
 const assert = std.debug.assert;
 const mem = std.mem;
+const sbi = @import("sbi");
 const libt = @import("libt");
 const Spinlock = libt.sync.Spinlock;
 const Handle = libt.Handle;
@@ -505,7 +506,7 @@ pub fn unmapRegion(self: *Process, virtual_address: UserVirtualAddress) !Handle 
     const virtual_slice = region_capability.virtualSlice() catch unreachable;
     self.page_table.unmapRange(virtual_slice);
     region_capability.start_address = null;
-    riscv.@"sfence.vma"(null, null);
+    sbi.rfence.remoteSFenceVMA(.all, @intFromPtr(virtual_slice.ptr), mem.sliceAsBytes(virtual_slice).len) catch @panic("remote TLB flush failed");
     return region_capability.toHandle();
 }
 
