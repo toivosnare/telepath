@@ -1,7 +1,11 @@
 const std = @import("std");
 const assert = std.debug.assert;
+const libt = @import("libt");
+const Spinlock = libt.sync.Spinlock;
 const proc = @import("../proc.zig");
 const Hart = proc.Hart;
+
+var enables_lock: Spinlock = .{};
 
 pub const Plic = extern struct {
     priorities: [source_count]u32,
@@ -31,12 +35,18 @@ pub const Plic = extern struct {
     }
 
     pub fn enable(self: *volatile Plic, hart_id: Hart.Id, source: u32) void {
+        enables_lock.lock();
+        defer enables_lock.unlock();
+
         const word_index = source / 32;
         const bit_index = source % 32;
         self.enables[hart_id * 2 + 1][word_index] |= (@as(u32, 1) << @intCast(bit_index));
     }
 
     pub fn disable(self: *volatile Plic, hart_id: Hart.Id, source: u32) void {
+        enables_lock.lock();
+        defer enables_lock.unlock();
+
         const word_index = source / 32;
         const bit_index = source % 32;
         self.enables[hart_id * 2 + 1][word_index] &= ~(@as(u32, 1) << @intCast(bit_index));
