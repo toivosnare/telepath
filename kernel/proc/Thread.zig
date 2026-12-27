@@ -152,8 +152,8 @@ pub fn kill(self: *Thread, current_thread: ?*Thread, exit_code: usize) void {
             if (current_thread) |ct| ct.lock.lock();
         }
     }
-    defer if (self != current_thread) self.lock.unlock();
 
+    const stopped = self.state == .ready or self.state == .waiting;
     switch (self.state) {
         .invalid => unreachable,
         .ready => scheduler.remove(self),
@@ -165,12 +165,17 @@ pub fn kill(self: *Thread, current_thread: ?*Thread, exit_code: usize) void {
             self.state = .killed;
             self.exit_code = exit_code;
             sendIPI(@as(usize, 1) << @intCast(proc.harts[self.context.hart_index].id));
-            return;
         },
-        .killed, .exited => return,
+        .killed, .exited => {},
     }
-    self.finish(exit_code);
-    self.unref();
+    if (stopped)
+        self.finish(exit_code);
+    if (self != current_thread)
+        self.lock.unlock();
+    if (stopped) {
+        self.process.unref(current_thread);
+        self.unref();
+    }
 }
 
 /// Must be called by the hart running the thread with the thread lock held.
@@ -178,6 +183,7 @@ pub fn kill(self: *Thread, current_thread: ?*Thread, exit_code: usize) void {
 pub fn exit(self: *Thread, exit_code: usize) void {
     self.finish(exit_code);
     self.lock.unlock();
+    self.process.unref(null);
     self.unref();
 }
 
