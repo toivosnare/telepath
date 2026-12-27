@@ -736,7 +736,10 @@ pub fn handlePageFault(self: *Process, faulting_address: VirtualAddress, kind: A
         .executable = region_cap.permissions.execute,
         .user = true,
         .global = false,
-    }) catch @panic("OOM");
+    }) catch {
+        log.warn("Process id={d} ran out of memory while handling a page fault", .{self.id});
+        return false;
+    };
     riscv.@"sfence.vma"(faulting_address, null);
     return true;
 }
