@@ -78,7 +78,7 @@ pub fn scheduleNext(current_thread: ?*Thread, hart_index: Hart.Index) noreturn {
         returnToUserspace(&nt.context);
     } else {
         const old_process = switchPageTable(&proc.process_table[0].process, hart_index);
-        old_process.unref();
+        old_process.unref(null);
         proc.harts[hart_index].idling = true;
         idle(@intFromPtr(&mm.kernel_stack) + (hart_index + 1) * entry.kernel_stack_size_per_hart, hart_index);
     }
@@ -106,7 +106,7 @@ fn switchContext(current_thread: ?*Thread, next_thread: *Thread, hart_index: Har
     next_thread.lock.unlock();
 
     if (old_process) |op|
-        op.unref();
+        op.unref(null);
 
     if (current_thread) |current| {
         current.lock.lock();

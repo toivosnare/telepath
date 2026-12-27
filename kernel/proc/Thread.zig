@@ -131,23 +131,25 @@ pub fn refHandle(self: *Thread) void {
     _ = self.handle_count.fetchAdd(1, .monotonic);
 }
 
-/// Must be called with only the lock of the current thread held.
-pub fn unrefHandle(self: *Thread, current_thread: *Thread) void {
+/// Must be called with only the lock of the current thread held, or with no
+/// locks held if current_thread is null.
+pub fn unrefHandle(self: *Thread, current_thread: ?*Thread) void {
     if (self.handle_count.fetchSub(1, .acq_rel) == 1)
         self.kill(current_thread, libt.syscall.packResult(error.Crashed));
     self.unref();
 }
 
-/// Must be called with only the lock of the current thread held. The caller must
-/// have a reference to the thread.
-pub fn kill(self: *Thread, current_thread: *Thread, exit_code: usize) void {
+/// Must be called with only the lock of the current thread held, or with no
+/// locks held if current_thread is null. The caller must have a reference to the
+/// thread.
+pub fn kill(self: *Thread, current_thread: ?*Thread, exit_code: usize) void {
     if (self != current_thread) {
         // The other thread might be trying to lock the current thread.
         while (!self.lock.tryLock()) {
-            current_thread.lock.unlock();
+            if (current_thread) |ct| ct.lock.unlock();
             // Add some delay.
             for (0..10) |i| mem.doNotOptimizeAway(i);
-            current_thread.lock.lock();
+            if (current_thread) |ct| ct.lock.lock();
         }
     }
     defer if (self != current_thread) self.lock.unlock();

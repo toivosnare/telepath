@@ -37,9 +37,31 @@ pub fn ref(self: *Process) void {
     _ = self.ref_count.fetchAdd(1, .monotonic);
 }
 
-pub fn unref(self: *Process) void {
-    if (self.ref_count.fetchSub(1, .acq_rel) == 1)
-        proc.freeProcess(self);
+/// Must be called with only the lock of the current thread held, or with no
+/// locks held if current_thread is null.
+pub fn unref(self: *Process, current_thread: ?*Thread) void {
+    if (self.ref_count.fetchSub(1, .acq_rel) != 1)
+        return;
+
+    for ([_]?*Capability{
+        self.process_caps_head,
+        self.unmapped_region_caps_head,
+        self.mapped_region_caps_head,
+        self.thread_caps_head,
+    }) |head| {
+        var curr = head;
+        while (curr) |capability| {
+            switch (capability.object) {
+                .process => |process| process.unref(current_thread),
+                .region => |region| region.unref(),
+                .thread => |thread| thread.unrefHandle(current_thread),
+                .none, .self => unreachable,
+            }
+            curr = capability.next;
+            capability.free();
+        }
+    }
+    proc.freeProcess(self);
 }
 
 pub fn allocateProcess(self: *Process) !Handle {
@@ -62,9 +84,9 @@ pub fn allocateProcess(self: *Process) !Handle {
     return capability.toHandle();
 }
 
-pub fn freeProcess(self: *Process, target_process_handle: Handle) !void {
+pub fn freeProcess(self: *Process, target_process_handle: Handle, current_thread: *Thread) !void {
     const target_process = try self.removeProcess(target_process_handle);
-    target_process.unref();
+    target_process.unref(current_thread);
 }
 
 fn removeProcess(self: *Process, target_process_handle: Handle) !*Process {
@@ -103,6 +125,7 @@ pub fn shareProcess(
     target_process_handle: Handle,
     recipient_process: *Process,
     permissions: libt.syscall.ProcessPermissions,
+    current_thread: *Thread,
 ) !Handle {
     const target_process: *Process = blk: {
         self.lock.lock();
@@ -119,7 +142,7 @@ pub fn shareProcess(
         process.ref();
         break :blk process;
     };
-    defer target_process.unref();
+    defer target_process.unref(current_thread);
     return recipient_process.receiveProcess(target_process, permissions);
 }
 
