@@ -221,8 +221,8 @@ pub fn physicalFromLogical(logical: anytype) @TypeOf(logical) {
 
 pub fn pageSlicesOverlap(a: PageSlice, b: PageSlice) bool {
     const a_start = @intFromPtr(a.ptr);
-    const a_end = a_start + a.len;
+    const a_end = a_start +| a.len *| @sizeOf(Page);
     const b_start = @intFromPtr(b.ptr);
-    const b_end = b_start + b.len;
+    const b_end = b_start +| b.len *| @sizeOf(Page);
     return a_start < b_end and a_end > b_start;
 }
