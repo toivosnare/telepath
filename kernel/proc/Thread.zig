@@ -277,7 +277,7 @@ fn waitThread(self: *Thread, wait_node: *WaitNode, thread_handle: Handle) !?usiz
     log.debug("Thread id={d} is waiting on Thread id={d}", .{ self.id, thread.id });
     // TODO: no need for locking?
     if (thread.state == .exited) {
-        return self.exit_code;
+        return thread.exit_code;
     }
 
     wait_node.payload = .{ .thread = .{ .thread = thread, .next = thread.waiters_head } };
