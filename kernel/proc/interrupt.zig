@@ -63,7 +63,6 @@ pub fn check(thread: ?*Thread, idle_hart_index: Hart.Index) noreturn {
     const bucket = bucketOf(source);
 
     outer: while (true) {
-        var prev: ?*WaitNode = null;
         var curr: ?*WaitNode = bucket.head;
         while (curr) |c| {
             const owner = proc.threadFromWaitNode(c);
@@ -77,19 +76,13 @@ pub fn check(thread: ?*Thread, idle_hart_index: Hart.Index) noreturn {
             }
 
             if (c.payload.interrupt.source != source) {
-                prev = c;
                 curr = c.payload.interrupt.next;
                 owner.lock.unlock();
                 continue;
             }
 
             log.debug("Thread id={d} received interrupt source=0x{x}", .{ owner.id, source });
-            if (prev) |p| {
-                p.payload.interrupt.next = c.payload.interrupt.next;
-            } else {
-                bucket.head = c.payload.interrupt.next;
-            }
-            trap.plic.disable(hart_id, source);
+            unlink(bucket, c);
             trap.disableInterrupts();
             bucket.lock.unlock();
 
@@ -113,30 +106,33 @@ pub fn complete(thread: *Thread, source: u32) void {
     trap.enableInterrupts();
 }
 
-pub fn remove(thread: *Thread, source: u32) void {
-    log.debug("Thread id={d} removing itself from interrupt source=0x{x}", .{ thread.id, source });
+pub fn remove(wait_node: *WaitNode) void {
+    const source = wait_node.payload.interrupt.source;
+    log.debug("Thread id={d} removing itself from interrupt source=0x{x}", .{ proc.threadFromWaitNode(wait_node).id, source });
     const bucket = bucketOf(source);
     defer bucket.lock.unlock();
+    unlink(bucket, wait_node);
+}
 
-    var prev: ?*WaitNode = null;
-    var curr: ?*WaitNode = bucket.head;
-    const wait_node = while (curr) |c| {
-        // FIXME: check that this is the correct thread?
-        if (c.payload.interrupt.source == source) {
-            break c;
+fn unlink(bucket: *Bucket, wait_node: *WaitNode) void {
+    const source = wait_node.payload.interrupt.source;
+    const hart_index = proc.threadFromWaitNode(wait_node).context.hart_index;
+
+    // Keep the source enabled if another thread waits for it on the same hart.
+    var keep_enabled = false;
+    var link = &bucket.head;
+    while (link.*) |c| {
+        const interrupt = &c.payload.interrupt;
+        if (c == wait_node) {
+            link.* = interrupt.next;
+            continue;
         }
-        prev = c;
-        curr = c.payload.interrupt.next;
-    } else return;
-
-    if (prev) |p| {
-        p.payload.interrupt.next = wait_node.payload.interrupt.next;
-    } else {
-        bucket.head = wait_node.payload.interrupt.next;
+        if (interrupt.source == source and proc.threadFromWaitNode(c).context.hart_index == hart_index)
+            keep_enabled = true;
+        link = &interrupt.next;
     }
-    const hart_index = thread.context.hart_index;
-    const hart_id = proc.harts[hart_index].id;
-    trap.plic.disable(hart_id, source);
+    if (!keep_enabled)
+        trap.plic.disable(proc.harts[hart_index].id, source);
 }
 
 fn bucketOf(source: u32) *Bucket {

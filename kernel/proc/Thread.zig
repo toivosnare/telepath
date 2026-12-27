@@ -386,7 +386,7 @@ pub fn waitRemove(self: *Thread) void {
             .none => {},
             .futex => proc.Futex.remove(self, wait_node.payload.futex.address),
             .thread => waitThreadRemove(wait_node),
-            .interrupt => proc.interrupt.remove(self, wait_node.payload.interrupt.source),
+            .interrupt => proc.interrupt.remove(wait_node),
         }
     }
 }
