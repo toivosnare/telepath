@@ -199,6 +199,7 @@ pub fn allocateThread() !*Thread {
         thread.waiters_head = null;
         thread.exit_code = 0;
         thread.waitClear();
+        thread.unacked_interrupt = null;
 
         return thread;
     }

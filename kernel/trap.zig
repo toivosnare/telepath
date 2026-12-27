@@ -31,16 +31,6 @@ pub inline fn enableInterrupts() void {
     });
 }
 
-pub inline fn disableInterrupts() void {
-    log.debug("Disabling interrupts", .{});
-    riscv.sie.write(.{
-        .ssie = false,
-        .stie = false,
-        .seie = false,
-        .lcofie = false,
-    });
-}
-
 pub fn onAddressTranslationEnabled(hart_index: Hart.Index) void {
     riscv.stvec.write(.{
         .mode = .direct,

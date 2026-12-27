@@ -37,6 +37,8 @@ wait_nodes: [max_wait_nodes]WaitNode,
 wait_events: []libt.syscall.WaitEvent,
 wait_timeout_next: ?*Thread,
 wait_timeout_time: u64,
+/// Interrupt that has been received but not yet acknowledged.
+unacked_interrupt: ?u32,
 
 const max_wait_nodes = 16;
 
@@ -198,6 +200,9 @@ pub fn checkAlive(self: *Thread) bool {
 }
 
 fn finish(self: *Thread, exit_code: usize) void {
+    if (self.unacked_interrupt) |source|
+        proc.interrupt.complete(self, source);
+
     self.waiters_lock.lock();
     self.exit_code = exit_code;
     self.state = .exited;
@@ -422,6 +427,8 @@ pub fn ack(self: *Thread, source: u32) !void {
     if (!trap.Plic.isValidSource(source))
         return error.InvalidParameter;
 
+    if (self.unacked_interrupt == source)
+        self.unacked_interrupt = null;
     proc.interrupt.complete(self, source);
 }
 

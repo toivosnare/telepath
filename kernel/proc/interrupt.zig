@@ -83,7 +83,7 @@ pub fn check(thread: ?*Thread, idle_hart_index: Hart.Index) noreturn {
 
             log.debug("Thread id={d} received interrupt source=0x{x}", .{ owner.id, source });
             unlink(bucket, c);
-            trap.disableInterrupts();
+            owner.unacked_interrupt = source;
             bucket.lock.unlock();
 
             owner.waitComplete(c, 0);
@@ -103,7 +103,6 @@ pub fn complete(thread: *Thread, source: u32) void {
     const hart_index = thread.context.hart_index;
     const hart_id = proc.harts[hart_index].id;
     trap.plic.complete(hart_id, source);
-    trap.enableInterrupts();
 }
 
 pub fn remove(wait_node: *WaitNode) void {
