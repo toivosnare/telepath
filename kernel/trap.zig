@@ -79,6 +79,7 @@ fn handleInterrupt(code: riscv.scause.InterruptCode, current_thread: ?*Thread, h
 }
 
 fn handleTimerInterrupt(current_thread: ?*Thread, hart_index: proc.Hart.Index) noreturn {
+    proc.harts[hart_index].idling = false;
     const next_timeout = proc.timeout.check(riscv.time.read());
     proc.scheduler.startTimer(hart_index, next_timeout);
     proc.scheduler.scheduleNext(current_thread, hart_index);

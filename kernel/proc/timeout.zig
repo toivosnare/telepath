@@ -69,6 +69,10 @@ pub fn remove(thread: *Thread) void {
 /// Returns the time of the next timeout.
 pub fn check(time: u64) u64 {
     log.debug("Checking timeout queue", .{});
+    var waken_thread_count: usize = 0;
+    // One of the waken threads can be run on this hart so do not wake up an extra hart.
+    defer proc.scheduler.wakeHarts(waken_thread_count -| 1);
+
     while (true) {
         lock.lock();
 
@@ -92,6 +96,7 @@ pub fn check(time: u64) u64 {
             h.waitRemove();
             h.context.a0 = libt.syscall.packResult(error.Timeout);
             proc.scheduler.enqueue(h);
+            waken_thread_count += 1;
             h.lock.unlock();
             lock.unlock();
         } else {
