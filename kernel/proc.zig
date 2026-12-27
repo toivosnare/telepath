@@ -62,7 +62,7 @@ pub fn init() !*Process {
 
     const init_process = &process_table[0].process;
     init_process.id = 1;
-    init_process.ref_count = 0;
+    init_process.ref_count = .init(0);
     init_process.page_table = @ptrCast(try mm.page_allocator.allocate(0));
     init_process.process_caps_head = null;
     init_process.unmapped_region_caps_head = null;
@@ -146,7 +146,7 @@ pub fn allocateProcess() !*Process {
         process.page_table = @ptrCast(try mm.page_allocator.allocate(0));
         process.lock = .{};
         process.id = next_pid.fetchAdd(1, .monotonic);
-        process.ref_count = 1;
+        process.ref_count = .init(1);
         process.process_caps_head = null;
         process.unmapped_region_caps_head = null;
         process.mapped_region_caps_head = null;
@@ -180,13 +180,15 @@ pub fn allocateThread() !*Thread {
         const thread = &head.thread;
 
         thread.lock = .{};
-        thread.ref_count = 1;
+        thread.ref_count = .init(2);
+        thread.handle_count = .init(1);
         thread.id = next_tid.fetchAdd(1, .monotonic);
         thread.process = undefined;
         thread.state = .invalid;
         @memset(mem.asBytes(&thread.context), 0);
         thread.priority = 0;
         thread.scheduler_next = null;
+        thread.waiters_lock = .{};
         thread.waiters_head = null;
         thread.exit_code = 0;
         thread.waitClear();
@@ -202,7 +204,7 @@ pub fn freeProcess(process: *Process) void {
 
     process.lock = .{};
     process.id = 0;
-    process.ref_count = 0;
+    process.ref_count = .init(0);
     process.page_table.free();
     process.process_caps_head = null;
     process.unmapped_region_caps_head = null;
@@ -220,13 +222,15 @@ pub fn freeThread(thread: *Thread) void {
     log.debug("Freeing Thread id={d}", .{thread.id});
 
     thread.lock = .{};
-    thread.ref_count = 0;
+    thread.ref_count = .init(0);
+    thread.handle_count = .init(0);
     thread.id = 0;
     thread.process = undefined;
     thread.state = .invalid;
     @memset(mem.asBytes(&thread.context), 0);
     thread.priority = 0;
     thread.scheduler_next = null;
+    thread.waiters_lock = .{};
     thread.waiters_head = null;
     thread.exit_code = 0;
     thread.waitClear();

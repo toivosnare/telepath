@@ -197,7 +197,7 @@ pub fn threadFree(thread: *Thread) ThreadFreeError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
-    try owner_process.freeThread(target_process_handle);
+    try owner_process.freeThread(target_process_handle, thread);
     return 0;
 }
 
@@ -224,7 +224,7 @@ pub fn threadKill(thread: *Thread) ThreadKillError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
-    try owner_process.killThread(target_thread_handle, exit_code);
+    try owner_process.killThread(target_thread_handle, thread, exit_code);
     return 0;
 }
 
@@ -233,7 +233,6 @@ pub fn exit(thread: *Thread) noreturn {
     const exit_code = thread.context.a1;
     const hart_index = thread.context.hart_index;
     thread.exit(exit_code);
-    thread.lock.unlock();
     proc.scheduler.scheduleNext(null, hart_index);
 }
 

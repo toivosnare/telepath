@@ -57,15 +57,28 @@ pub fn onAddressTranslationEnabled(hart_index: Hart.Index) void {
 extern fn handleTrap() align(4) callconv(.Naked) noreturn;
 
 export fn handleTrap2(context: ?*Thread.Context, hart_index: proc.Hart.Index) noreturn {
-    const current_thread = if (context) |c| c.thread() else null;
     const scause = riscv.scause.read();
 
-    // TODO: check thread ref_count/exit status in all trap code paths?
-    if (scause.interrupt) {
-        handleInterrupt(scause.code.interrupt, current_thread, hart_index);
-    } else {
-        handleException(scause.code.exception, current_thread);
+    // Clear before checkAlive so that a later kill is not missed.
+    if (scause.interrupt and scause.code.interrupt == .supervisor_software_interrupt)
+        riscv.sip.clear(.ssip);
+
+    var current_thread: ?*Thread = null;
+    if (context) |c| {
+        const thread = c.thread();
+        thread.lock.lock();
+        if (thread.checkAlive()) {
+            if (!scause.interrupt)
+                handleException(scause.code.exception, thread);
+            thread.lock.unlock();
+            current_thread = thread;
+        } else if (!scause.interrupt) {
+            proc.scheduler.scheduleNext(null, hart_index);
+        }
+    } else if (!scause.interrupt) {
+        @panic("exception from idle");
     }
+    handleInterrupt(scause.code.interrupt, current_thread, hart_index);
 }
 
 fn handleInterrupt(code: riscv.scause.InterruptCode, current_thread: ?*Thread, hart_index: proc.Hart.Index) noreturn {
@@ -83,24 +96,11 @@ fn handleTimerInterrupt(current_thread: ?*Thread, hart_index: proc.Hart.Index) n
     proc.scheduler.scheduleNext(current_thread, hart_index);
 }
 
-fn handleException(code: riscv.scause.ExceptionCode, current_thread: ?*Thread) noreturn {
-    if (current_thread == null)
-        @panic("exception from idle");
-    const thread = current_thread.?;
-
+// Thread lock must be held.
+fn handleException(code: riscv.scause.ExceptionCode, thread: *Thread) noreturn {
     const stval = riscv.stval.read();
     log.debug("Exception code={s} stval={x} on hart index={d}", .{ @tagName(code), stval, thread.context.hart_index });
 
-    thread.lock.lock();
-    if (thread.ref_count == 0) {
-        const hart_index = thread.context.hart_index;
-        proc.freeThread(thread);
-        proc.scheduler.scheduleNext(null, hart_index);
-    }
-    if (thread.state == .exited) {
-        thread.lock.unlock();
-        proc.scheduler.scheduleNext(null, thread.context.hart_index);
-    }
     switch (code) {
         .instruction_address_misaligned,
         .instruction_access_fault,
@@ -112,9 +112,9 @@ fn handleException(code: riscv.scause.ExceptionCode, current_thread: ?*Thread) n
         .store_amo_access_fault,
         => {
             log.warn("Thread id={d} crashed ({s})", .{ thread.id, @tagName(code) });
+            const hart_index = thread.context.hart_index;
             thread.exit(libt.syscall.packResult(error.Crashed));
-            thread.lock.unlock();
-            proc.scheduler.scheduleNext(null, thread.context.hart_index);
+            proc.scheduler.scheduleNext(null, hart_index);
         },
         .environment_call_from_u_mode => handleSyscall(thread),
         .instruction_page_fault => thread.handlePageFault(stval, .execute),

@@ -1,4 +1,5 @@
 const std = @import("std");
+const atomic = std.atomic;
 const log = std.log.scoped(.@"proc.Process");
 const assert = std.debug.assert;
 const mem = std.mem;
@@ -23,7 +24,7 @@ const Process = @This();
 
 lock: Spinlock,
 id: Id,
-ref_count: u8,
+ref_count: atomic.Value(usize),
 page_table: PageTable.Ptr,
 process_caps_head: ?*Capability,
 unmapped_region_caps_head: ?*Capability,
@@ -33,12 +34,11 @@ thread_caps_head: ?*Capability,
 pub const Id = usize;
 
 pub fn ref(self: *Process) void {
-    self.ref_count += 1;
+    _ = self.ref_count.fetchAdd(1, .monotonic);
 }
 
 pub fn unref(self: *Process) void {
-    self.ref_count -= 1;
-    if (self.ref_count == 0)
+    if (self.ref_count.fetchSub(1, .acq_rel) == 1)
         proc.freeProcess(self);
 }
 
@@ -63,6 +63,11 @@ pub fn allocateProcess(self: *Process) !Handle {
 }
 
 pub fn freeProcess(self: *Process, target_process_handle: Handle) !void {
+    const target_process = try self.removeProcess(target_process_handle);
+    target_process.unref();
+}
+
+fn removeProcess(self: *Process, target_process_handle: Handle) !*Process {
     self.lock.lock();
     defer self.lock.unlock();
 
@@ -90,6 +95,7 @@ pub fn freeProcess(self: *Process, target_process_handle: Handle) !void {
     } else @panic("process capability not in list");
 
     target_process_capability.free();
+    return target_process;
 }
 
 pub fn shareProcess(
@@ -206,12 +212,16 @@ pub fn allocateRegion(
 }
 
 pub fn freeRegion(self: *Process, target_region_handle: Handle) !void {
+    const target_region = try self.removeRegion(target_region_handle);
+    target_region.unref();
+}
+
+fn removeRegion(self: *Process, target_region_handle: Handle) !*Region {
     self.lock.lock();
     defer self.lock.unlock();
 
     const target_region_capability = try Capability.get(target_region_handle, self);
-    if (target_region_capability.object != .region)
-        return error.InvalidType;
+    const target_region = try target_region_capability.region();
     if (target_region_capability.start_address != null)
         return error.Mapped;
 
@@ -233,6 +243,7 @@ pub fn freeRegion(self: *Process, target_region_handle: Handle) !void {
     } else @panic("region capability not in list");
 
     target_region_capability.free();
+    return target_region;
 }
 
 pub fn shareRegion(
@@ -547,13 +558,17 @@ pub fn allocateThread(
     return capability.toHandle();
 }
 
-pub fn freeThread(self: *Process, target_thread_handle: Handle) !void {
+pub fn freeThread(self: *Process, target_thread_handle: Handle, current_thread: *Thread) !void {
+    const target_thread = try self.removeThread(target_thread_handle);
+    target_thread.unrefHandle(current_thread);
+}
+
+fn removeThread(self: *Process, target_thread_handle: Handle) !*Thread {
     self.lock.lock();
     defer self.lock.unlock();
 
     const target_thread_capability = try Capability.get(target_thread_handle, self);
-    if (target_thread_capability.object != .thread)
-        return error.InvalidType;
+    const target_thread = try target_thread_capability.thread();
 
     // Remove from thread capability list.
     var prev: ?*Capability = null;
@@ -573,6 +588,7 @@ pub fn freeThread(self: *Process, target_thread_handle: Handle) !void {
     } else @panic("thread capability not in list");
 
     target_thread_capability.free();
+    return target_thread;
 }
 
 pub fn shareThread(
@@ -594,8 +610,11 @@ pub fn shareThread(
         if (permissions.kill and !target_thread_capability.permissions.kill)
             return error.NoPermission;
 
-        break :blk try target_thread_capability.thread();
+        const thread = try target_thread_capability.thread();
+        thread.ref();
+        break :blk thread;
     };
+    defer target_thread.unref();
     return recipient_process.receiveThread(target_thread, permissions);
 }
 
@@ -624,7 +643,7 @@ fn receiveThread(
         };
         new_capability.object = .{ .thread = target_thread };
         new_capability.start_address = null;
-        target_thread.ref();
+        target_thread.refHandle();
 
         // Prepend to thread capability list.
         new_capability.next = self.thread_caps_head;
@@ -643,19 +662,19 @@ fn hasThread(self: *Process, thread: *Thread) ?*Capability {
     return null;
 }
 
-pub fn killThread(self: *Process, target_thread_handle: Handle, exit_code: usize) !void {
+pub fn killThread(self: *Process, target_thread_handle: Handle, current_thread: *Thread, exit_code: usize) !void {
     const target_thread = blk: {
         self.lock.lock();
         defer self.lock.unlock();
 
         const target_thread_capability = try Capability.get(target_thread_handle, self);
-        break :blk try target_thread_capability.thread();
+        const thread = try target_thread_capability.thread();
+        thread.ref();
+        break :blk thread;
     };
+    defer target_thread.unref();
 
-    // TODO: holding two thread locks here?
-    target_thread.lock.lock();
-    target_thread.die(exit_code);
-    target_thread.lock.unlock();
+    target_thread.kill(current_thread, exit_code);
 }
 
 pub const PageFaultKind = enum { load, store, execute };

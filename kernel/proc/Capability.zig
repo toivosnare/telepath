@@ -107,15 +107,8 @@ pub fn allocate() !*Capability {
     return error.OutOfMemory;
 }
 
+/// Does not release the object. The caller must do it after unlocking the owner process.
 pub fn free(capability: *Capability) void {
-    switch (capability.object) {
-        .none => {},
-        .process => |p| p.unref(),
-        .region => |r| r.unref(),
-        .thread => |t| t.unref(),
-        .self => {},
-    }
-
     free_list_lock.lock();
     defer free_list_lock.unlock();
 

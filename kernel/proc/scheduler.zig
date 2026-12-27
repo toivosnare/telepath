@@ -71,7 +71,6 @@ pub fn scheduleNext(current_thread: ?*Thread, hart_index: Hart.Index) noreturn {
         priority -= 1;
     };
 
-    riscv.sip.clear(.ssip);
     sbi.time.setTimer(riscv.time.read() + proc.ticks_per_us * quantum_us);
     if (next_thread) |nt| {
         riscv.sstatus.clear(.spp);
@@ -107,9 +106,13 @@ fn switchContext(current_thread: ?*Thread, next_thread: *Thread, hart_index: Har
 
     next_thread.lock.unlock();
 
-    // FIXME: we are not holding current.lock here?
-    if (current_thread) |current|
-        enqueue(current);
+    if (current_thread) |current| {
+        current.lock.lock();
+        if (current.checkAlive()) {
+            enqueue(current);
+            current.lock.unlock();
+        }
+    }
 }
 
 extern fn returnToUserspace(context: *Thread.Context) noreturn;

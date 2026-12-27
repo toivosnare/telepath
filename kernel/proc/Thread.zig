@@ -1,4 +1,5 @@
 const std = @import("std");
+const atomic = std.atomic;
 const assert = std.debug.assert;
 const log = std.log.scoped(.@"proc.Thread");
 const mem = std.mem;
@@ -16,13 +17,19 @@ const Capability = proc.Capability;
 const Thread = @This();
 
 lock: Spinlock,
-ref_count: usize,
+/// One reference for each handle, one for the thread itself until it has exited
+/// and one for each temporary user. The thread is freed when this reaches zero.
+ref_count: atomic.Value(usize),
+/// The thread is killed when this reaches zero.
+handle_count: atomic.Value(usize),
 id: Id,
 process: *Process,
 state: State,
 context: Context,
 priority: scheduler.Priority,
 scheduler_next: ?*Thread,
+/// Protects waiters_head and the transition to the exited state.
+waiters_lock: Spinlock,
 waiters_head: ?*WaitNode,
 exit_code: usize,
 wait_nodes: [max_wait_nodes]WaitNode,
@@ -39,6 +46,8 @@ pub const State = enum {
     ready,
     waiting,
     running,
+    /// Killed, but still on a hart. That hart will finish the exit.
+    killed,
     exited,
 };
 
@@ -109,76 +118,101 @@ pub const WaitNode = struct {
 };
 
 pub fn ref(self: *Thread) void {
-    self.lock.lock();
-    self.ref_count += 1;
-    self.lock.unlock();
+    _ = self.ref_count.fetchAdd(1, .monotonic);
 }
 
 pub fn unref(self: *Thread) void {
-    self.lock.lock();
-    defer self.lock.unlock();
-
-    self.ref_count -= 1;
-    if (self.ref_count > 0)
-        return;
-
-    switch (self.state) {
-        .invalid => unreachable,
-        .ready => scheduler.remove(self),
-        .waiting => {
-            self.waitRemove();
-            proc.timeout.remove(self);
-        },
-        .running => return,
-        .exited => {},
-    }
-    // TODO: free capabilities.
-    proc.freeThread(self);
+    if (self.ref_count.fetchSub(1, .acq_rel) == 1)
+        proc.freeThread(self);
 }
 
-pub fn die(self: *Thread, exit_code: usize) void {
-    switch (self.state) {
-        .invalid => unreachable,
-        .ready => scheduler.remove(self),
-        .waiting => {
-            self.waitRemove();
-            proc.timeout.remove(self);
-        },
-        .running => {},
-        .exited => return,
-    }
-    self.exit(exit_code);
+pub fn refHandle(self: *Thread) void {
+    self.ref();
+    _ = self.handle_count.fetchAdd(1, .monotonic);
 }
 
-pub fn exit(self: *Thread, exit_code: usize) void {
-    if (self.state == .exited)
-        return;
+/// Must be called with only the lock of the current thread held.
+pub fn unrefHandle(self: *Thread, current_thread: *Thread) void {
+    if (self.handle_count.fetchSub(1, .acq_rel) == 1)
+        self.kill(current_thread, libt.syscall.packResult(error.Crashed));
+    self.unref();
+}
 
-    self.state = .exited;
-    self.exit_code = exit_code;
-
-    outer: while (true) {
-        var wait_node: ?*WaitNode = self.waiters_head;
-        while (wait_node) |wn| : (wait_node = wn.payload.thread.next) {
-            const owner = proc.threadFromWaitNode(wn);
-            if (!owner.lock.tryLock()) {
-                self.lock.unlock();
-                // Add some delay.
-                for (0..10) |i|
-                    mem.doNotOptimizeAway(i);
-                self.lock.lock();
-                continue :outer;
-            }
-            defer owner.lock.unlock();
-
-            assert(wn.payload.thread.thread == self);
-
-            // log.debug("Thread id={d} received interrupt source=0x{x}", .{ owner.id, source });
-            owner.waitComplete(wn, exit_code);
-            scheduler.enqueue(owner);
+/// Must be called with only the lock of the current thread held. The caller must
+/// have a reference to the thread.
+pub fn kill(self: *Thread, current_thread: *Thread, exit_code: usize) void {
+    if (self != current_thread) {
+        // The other thread might be trying to lock the current thread.
+        while (!self.lock.tryLock()) {
+            current_thread.lock.unlock();
+            // Add some delay.
+            for (0..10) |i| mem.doNotOptimizeAway(i);
+            current_thread.lock.lock();
         }
-        break :outer;
     }
+    defer if (self != current_thread) self.lock.unlock();
+
+    switch (self.state) {
+        .invalid => unreachable,
+        .ready => scheduler.remove(self),
+        .waiting => {
+            self.waitRemove();
+            proc.timeout.remove(self);
+        },
+        .running => {
+            self.state = .killed;
+            self.exit_code = exit_code;
+            sendIPI(@as(usize, 1) << @intCast(proc.harts[self.context.hart_index].id));
+            return;
+        },
+        .killed, .exited => return,
+    }
+    self.finish(exit_code);
+    self.unref();
+}
+
+/// Must be called by the hart running the thread with the thread lock held.
+/// The lock is released and the thread must not be used afterwards.
+pub fn exit(self: *Thread, exit_code: usize) void {
+    self.finish(exit_code);
+    self.lock.unlock();
+    self.unref();
+}
+
+/// Must be called by the hart running the thread with the thread lock held.
+/// If the thread has been killed, finishes the exit and returns false.
+pub fn checkAlive(self: *Thread) bool {
+    if (self.state != .killed)
+        return true;
+    self.exit(self.exit_code);
+    return false;
+}
+
+fn finish(self: *Thread, exit_code: usize) void {
+    self.waiters_lock.lock();
+    self.exit_code = exit_code;
+    self.state = .exited;
+
+    while (self.waiters_head) |wait_node| {
+        const owner = proc.threadFromWaitNode(wait_node);
+        if (!owner.lock.tryLock()) {
+            self.waiters_lock.unlock();
+            // Add some delay.
+            for (0..10) |i| mem.doNotOptimizeAway(i);
+            self.waiters_lock.lock();
+            continue;
+        }
+        assert(wait_node.payload.thread.thread == self);
+        self.waiters_head = wait_node.payload.thread.next;
+        self.waiters_lock.unlock();
+
+        owner.waitComplete(wait_node, exit_code);
+        scheduler.enqueue(owner);
+        owner.lock.unlock();
+
+        self.waiters_lock.lock();
+    }
+    self.waiters_lock.unlock();
 }
 
 pub fn synchronize(self: *Thread, signals: []libt.syscall.WakeSignal, events: []libt.syscall.WaitEvent, timeout_us: usize) !usize {
@@ -257,12 +291,15 @@ fn wakeHarts(max_amount: usize) void {
             amount += 1;
         }
     }
-    if (amount != 0) {
-        sbi.ipi.sendIPI(.{ .mask = .{
-            .mask = hart_mask,
-            .base = 0,
-        } }) catch @panic("sending an IPI failed");
-    }
+    if (amount != 0)
+        sendIPI(hart_mask);
+}
+
+fn sendIPI(hart_mask: usize) void {
+    sbi.ipi.sendIPI(.{ .mask = .{
+        .mask = hart_mask,
+        .base = 0,
+    } }) catch @panic("sending an IPI failed");
 }
 
 fn waitThread(self: *Thread, wait_node: *WaitNode, thread_handle: Handle) !?usize {
@@ -271,14 +308,17 @@ fn waitThread(self: *Thread, wait_node: *WaitNode, thread_handle: Handle) !?usiz
         defer self.process.lock.unlock();
 
         const thread_capability = try Capability.get(thread_handle, self.process);
-        break :blk try thread_capability.thread();
+        const thread = try thread_capability.thread();
+        thread.ref();
+        break :blk thread;
     };
+    defer thread.unref();
 
     log.debug("Thread id={d} is waiting on Thread id={d}", .{ self.id, thread.id });
-    // TODO: no need for locking?
-    if (thread.state == .exited) {
+    thread.waiters_lock.lock();
+    defer thread.waiters_lock.unlock();
+    if (thread.state == .exited)
         return thread.exit_code;
-    }
 
     wait_node.payload = .{ .thread = .{ .thread = thread, .next = thread.waiters_head } };
     thread.waiters_head = wait_node;
@@ -301,13 +341,16 @@ pub fn waitComplete(self: *Thread, wait_node: *WaitNode, result: usize) void {
     proc.timeout.remove(self);
 }
 
-fn waitThreadRemove(self: *Thread, waitee: *Thread) void {
+fn waitThreadRemove(wait_node: *WaitNode) void {
+    const waitee = wait_node.payload.thread.thread;
+    waitee.waiters_lock.lock();
+    defer waitee.waiters_lock.unlock();
+
     var prev: ?*WaitNode = null;
     var curr: ?*WaitNode = waitee.waiters_head;
-    const wait_node = while (curr) |c| {
-        if (proc.threadFromWaitNode(c) == self) {
-            break c;
-        }
+    while (curr) |c| {
+        if (c == wait_node)
+            break;
         prev = c;
         curr = c.payload.thread.next;
     } else return;
@@ -327,7 +370,7 @@ pub fn waitRemove(self: *Thread) void {
         switch (wait_node.payload) {
             .none => {},
             .futex => proc.Futex.remove(self, wait_node.payload.futex.address),
-            .thread => waitThreadRemove(self, wait_node.payload.thread.thread),
+            .thread => waitThreadRemove(wait_node),
             .interrupt => proc.interrupt.remove(self, wait_node.payload.interrupt.source),
         }
     }
@@ -369,8 +412,8 @@ pub fn handlePageFault(self: *Thread, faulting_address: VirtualAddress, kind: Pr
     if (self.process.handlePageFault(faulting_address, kind)) {
         scheduler.scheduleCurrent(self);
     } else {
+        const hart_index = self.context.hart_index;
         self.exit(libt.syscall.packResult(error.Crashed));
-        self.lock.unlock();
-        scheduler.scheduleNext(null, self.context.hart_index);
+        scheduler.scheduleNext(null, hart_index);
     }
 }
