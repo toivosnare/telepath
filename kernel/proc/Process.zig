@@ -115,8 +115,11 @@ pub fn shareProcess(
         if (permissions.share and !target_process_capability.permissions.share)
             return error.NoPermission;
 
-        break :blk try target_process_capability.process(self);
+        const process = try target_process_capability.process(self);
+        process.ref();
+        break :blk process;
     };
+    defer target_process.unref();
     return recipient_process.receiveProcess(target_process, permissions);
 }
 
@@ -267,8 +270,11 @@ pub fn shareRegion(
         if (permissions.execute and !target_region_capability.permissions.execute)
             return error.NoPermission;
 
-        break :blk try target_region_capability.region();
+        const region = try target_region_capability.region();
+        region.ref();
+        break :blk region;
     };
+    defer target_region.unref();
     return recipient_process.receiveRegion(target_region, permissions);
 }
 

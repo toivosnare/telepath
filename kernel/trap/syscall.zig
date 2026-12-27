@@ -16,6 +16,7 @@ pub fn processAllocate(thread: *Thread) ProcessAllocateError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref();
     return usizeFromHandle(try owner_process.allocateProcess());
 }
 
@@ -27,6 +28,7 @@ pub fn processFree(thread: *Thread) ProcessFreeError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref();
     try owner_process.freeProcess(target_process_handle);
     return 0;
 }
@@ -41,7 +43,9 @@ pub fn processShare(thread: *Thread) ProcessShareError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref();
     const recipient_process = try getProcess(calling_process, recipient_process_handle);
+    defer recipient_process.unref();
     return usizeFromHandle(try owner_process.shareProcess(target_process_handle, recipient_process, permissions));
 }
 
@@ -53,6 +57,7 @@ pub fn processTranslate(thread: *Thread) ProcessTranslateError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref();
     return owner_process.translate(virtual_address);
 }
 
@@ -66,6 +71,7 @@ pub fn regionAllocate(thread: *Thread) RegionAllocateError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref();
     return usizeFromHandle(try owner_process.allocateRegion(size, permissions, physical_address));
 }
 
@@ -77,6 +83,7 @@ pub fn regionFree(thread: *Thread) RegionFreeError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref();
     try owner_process.freeRegion(target_region_handle);
     return 0;
 }
@@ -91,7 +98,9 @@ pub fn regionShare(thread: *Thread) RegionShareError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref();
     const recipient_process = try getProcess(calling_process, recipient_process_handle);
+    defer recipient_process.unref();
     return usizeFromHandle(try owner_process.shareRegion(target_region_handle, recipient_process, permissions));
 }
 
@@ -104,6 +113,7 @@ pub fn regionMap(thread: *Thread) RegionMapError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref();
     return owner_process.mapRegion(target_region_handle, virtual_address);
 }
 
@@ -115,6 +125,7 @@ pub fn regionUnmap(thread: *Thread) RegionUnmapError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref();
     return usizeFromHandle(try owner_process.unmapRegion(virtual_address));
 }
 
@@ -129,6 +140,7 @@ pub fn regionRead(thread: *Thread) RegionReadError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref();
     try owner_process.readRegion(target_region_handle, to, offset, length);
     return 0;
 }
@@ -144,6 +156,7 @@ pub fn regionWrite(thread: *Thread) RegionWriteError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref();
     try owner_process.writeRegion(target_region_handle, from, offset, length);
     return 0;
 }
@@ -156,6 +169,7 @@ pub fn regionRefCount(thread: *Thread) RegionRefCountError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref();
     return owner_process.refCountRegion(target_region_handle);
 }
 
@@ -167,6 +181,7 @@ pub fn regionSize(thread: *Thread) RegionSizeError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref();
     return owner_process.sizeRegion(target_region_handle);
 }
 
@@ -186,6 +201,7 @@ pub fn threadAllocate(thread: *Thread) ThreadAllocateError!usize {
         return error.InvalidParameter;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref();
     return usizeFromHandle(try owner_process.allocateThread(target_process_handle, instruction_pointer, stack_pointer, priority, a0, a1));
 }
 
@@ -197,6 +213,7 @@ pub fn threadFree(thread: *Thread) ThreadFreeError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref();
     try owner_process.freeThread(target_process_handle, thread);
     return 0;
 }
@@ -211,7 +228,9 @@ pub fn threadShare(thread: *Thread) ThreadShareError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref();
     const recipient_process = try getProcess(calling_process, recipient_process_handle);
+    defer recipient_process.unref();
     return usizeFromHandle(try owner_process.shareThread(target_thread_handle, recipient_process, permissions));
 }
 
@@ -224,6 +243,7 @@ pub fn threadKill(thread: *Thread) ThreadKillError!usize {
     const calling_process = thread.process;
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref();
     try owner_process.killThread(target_thread_handle, thread, exit_code);
     return 0;
 }
@@ -276,10 +296,13 @@ fn handleFromUsize(@"usize": usize) Handle {
     return @enumFromInt(@"usize");
 }
 
+/// The caller must release the reference to the returned process.
 fn getProcess(owner_process: *Process, process_handle: Handle) !*Process {
     owner_process.lock.lock();
     defer owner_process.lock.unlock();
 
     const process_capability = try Capability.get(process_handle, owner_process);
-    return process_capability.process(owner_process);
+    const process = try process_capability.process(owner_process);
+    process.ref();
+    return process;
 }
