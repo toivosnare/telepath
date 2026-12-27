@@ -101,17 +101,17 @@ pub fn threadAllocate(owner_process: Handle, target_process: Handle, instruction
 
 pub const ThreadFreeError = error{ InvalidParameter, NoPermission, InvalidType };
 pub fn threadFree(owner_process: Handle, target_thread: Handle) ThreadFreeError!void {
-    return unpackResult(ThreadFreeError!void, syscall2(.thread_free, owner_process, target_thread));
+    return unpackResult(ThreadFreeError!void, syscall2(.thread_free, @intFromEnum(owner_process), @intFromEnum(target_thread)));
 }
 
 pub const ThreadShareError = error{ InvalidParameter, NoPermission, InvalidType, OutOfMemory };
 pub fn threadShare(owner_process: Handle, target_thread: Handle, recipient_process: Handle, permissions: ThreadPermissions) ThreadShareError!Handle {
-    return unpackResult(ThreadShareError!Handle, syscall4(.thread_share, owner_process, target_thread, recipient_process, @bitCast(permissions)));
+    return unpackResult(ThreadShareError!Handle, syscall4(.thread_share, @intFromEnum(owner_process), @intFromEnum(target_thread), @intFromEnum(recipient_process), @bitCast(permissions)));
 }
 
 pub const ThreadKillError = error{ InvalidParameter, NoPermission, InvalidType };
 pub fn threadKill(owner_process: Handle, target_thread: Handle, exit_code: usize) ThreadKillError!void {
-    return unpackResult(ThreadKillError!void, syscall3(.thread_kill, owner_process, target_thread, exit_code));
+    return unpackResult(ThreadKillError!void, syscall3(.thread_kill, @intFromEnum(owner_process), @intFromEnum(target_thread), exit_code));
 }
 
 pub fn exit(exit_code: usize) noreturn {
