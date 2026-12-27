@@ -41,14 +41,15 @@ pub fn waitFutex(address: *atomic.Value(u32), expected_value: u32, timeout_us: ?
     return syscall.unpackResult(syscall.SynchronizeError!void, event.result);
 }
 
-pub fn waitThread(thread_handle: Handle, timeout_us: ?usize) syscall.SynchronizeError!usize {
+pub const WaitThreadError = syscall.SynchronizeError || error{ Crashed, InvalidType };
+pub fn waitThread(thread_handle: Handle, timeout_us: ?usize) WaitThreadError!usize {
     var event: syscall.WaitEvent = .{
         .tag = .thread,
         .payload = .{ .thread = thread_handle },
     };
     const index = try syscall.synchronize(null, (&event)[0..1], if (timeout_us) |t| t else math.maxInt(usize));
     assert(index == 0);
-    return syscall.unpackResult(syscall.SynchronizeError!void, event.result);
+    return syscall.unpackResult(WaitThreadError!usize, event.result);
 }
 
 pub fn waitInterrupt(source: u32, timeout_us: ?usize) syscall.SynchronizeError!void {
