@@ -211,7 +211,7 @@ pub fn freeProcess(process: *Process) void {
 
     const slot: *ProcessTableSlot = @ptrCast(process);
     process_free_list_lock.lock();
-    slot.next = process_free_list_head;
+    slot.* = .{ .next = process_free_list_head };
     process_free_list_head = slot;
     process_free_list_lock.unlock();
 }
@@ -233,10 +233,9 @@ pub fn freeThread(thread: *Thread) void {
 
     const slot: *ThreadTableSlot = @ptrCast(thread);
     thread_free_list_lock.lock();
-    slot.next = thread_free_list_head;
+    slot.* = .{ .next = thread_free_list_head };
     thread_free_list_head = slot;
     thread_free_list_lock.unlock();
-    @panic("testi");
 }
 
 // Black magic.
