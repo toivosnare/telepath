@@ -225,6 +225,7 @@ fn finish(self: *Thread, exit_code: usize) void {
         owner.waitComplete(wait_node, exit_code);
         scheduler.enqueue(owner);
         owner.lock.unlock();
+        scheduler.wakeHarts(1);
 
         self.waiters_lock.lock();
     }
