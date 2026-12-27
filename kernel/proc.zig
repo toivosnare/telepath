@@ -21,6 +21,7 @@ pub const interrupt = @import("proc/interrupt.zig");
 pub const Hart = extern struct {
     id: Id,
     idling: bool,
+    quantum_end: u64,
     /// The process whose page table is in use. The hart holds a reference to it.
     process: *Process,
 
@@ -59,8 +60,10 @@ var next_tid: atomic.Value(Thread.Id) = atomic.Value(Thread.Id).init(1);
 pub fn init() !*Process {
     log.info("Initializing process subsystem", .{});
 
-    for (&hart_array) |*hart|
+    for (&hart_array) |*hart| {
         hart.idling = false;
+        hart.quantum_end = 0;
+    }
 
     const init_process = &process_table[0].process;
     init_process.id = 1;

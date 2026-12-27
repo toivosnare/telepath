@@ -38,6 +38,7 @@ pub fn wait(thread: *Thread, timeout_us: u64) void {
         p.wait_timeout_next = thread;
     } else {
         head = thread;
+        proc.scheduler.startTimer(thread.context.hart_index, thread.wait_timeout_time);
     }
 }
 
@@ -65,7 +66,8 @@ pub fn remove(thread: *Thread) void {
     }
 }
 
-pub fn check(time: u64) void {
+/// Returns the time of the next timeout.
+pub fn check(time: u64) u64 {
     log.debug("Checking timeout queue", .{});
     while (true) {
         lock.lock();
@@ -79,9 +81,9 @@ pub fn check(time: u64) void {
                 continue;
             }
             if (h.wait_timeout_time > time) {
+                defer lock.unlock();
                 h.lock.unlock();
-                lock.unlock();
-                break;
+                return h.wait_timeout_time;
             }
             log.debug("Thread id={d} timed out", .{h.id});
             head = h.wait_timeout_next;
@@ -94,7 +96,7 @@ pub fn check(time: u64) void {
             lock.unlock();
         } else {
             lock.unlock();
-            return;
+            return math.maxInt(u64);
         }
     }
 }

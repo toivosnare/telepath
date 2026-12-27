@@ -29,8 +29,10 @@ const Queue = struct {
 var lock: Spinlock = .{};
 var queues: [priority_level_count]Queue = [_]Queue{.{}} ** priority_level_count;
 
-pub fn startTimer() void {
-    sbi.time.setTimer(riscv.time.read() + proc.ticks_per_us * quantum_us);
+pub fn startTimer(hart_index: Hart.Index, next_timeout: u64) void {
+    const now = riscv.time.read();
+    const quantum_end = proc.harts[hart_index].quantum_end;
+    sbi.time.setTimer(@min(next_timeout, if (quantum_end > now) quantum_end else now + proc.ticks_per_us * quantum_us));
 }
 
 pub fn schedule(current_thread: ?*Thread, next_thread: *Thread, hart_index: Hart.Index) noreturn {
@@ -42,18 +44,21 @@ pub fn schedule(current_thread: ?*Thread, next_thread: *Thread, hart_index: Hart
 }
 
 pub fn scheduleNext(current_thread: ?*Thread, hart_index: Hart.Index) noreturn {
-    var priority: Priority = max_priority;
-    const min_priority = if (current_thread) |ct| ct.priority else 0;
+    // Threads of the same priority can run only after the current thread has used its quantum.
+    const quantum_left = riscv.time.read() < proc.harts[hart_index].quantum_end;
+    const min_priority = if (current_thread) |ct| @as(usize, ct.priority) + @intFromBool(quantum_left) else 0;
+    var priority: usize = priority_level_count;
     lock.lock();
 
-    const next_thread = while (true) {
+    const next_thread = while (priority > min_priority) {
+        priority -= 1;
         const queue = &queues[priority];
         if (queue.head) |head| {
             if (!head.lock.tryLock()) {
                 lock.unlock();
                 // Add some delay.
                 for (0..10) |i| mem.doNotOptimizeAway(i);
-                priority = max_priority;
+                priority = priority_level_count;
                 lock.lock();
                 continue;
             }
@@ -67,12 +72,9 @@ pub fn scheduleNext(current_thread: ?*Thread, hart_index: Hart.Index) noreturn {
             switchContext(current_thread, head, hart_index);
             break head;
         }
-
-        if (priority == min_priority) {
-            lock.unlock();
-            break current_thread;
-        }
-        priority -= 1;
+    } else blk: {
+        lock.unlock();
+        break :blk current_thread;
     };
 
     if (next_thread) |nt| {
@@ -98,6 +100,7 @@ fn switchContext(current_thread: ?*Thread, next_thread: *Thread, hart_index: Har
     log.debug("Switching context to Thread id={d} on hart index={d}", .{ next_thread.id, hart_index });
     next_thread.state = .running;
     next_thread.context.hart_index = hart_index;
+    proc.harts[hart_index].quantum_end = riscv.time.read() + proc.ticks_per_us * quantum_us;
 
     const old_process = if (current_thread == null or current_thread.?.process != next_thread.process)
         switchPageTable(next_thread.process, hart_index)
