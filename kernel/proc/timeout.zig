@@ -19,8 +19,7 @@ pub fn wait(thread: *Thread, timeout_us: u64) void {
 
     log.debug("Adding Thread id={d} to the timeout queue with timeout of {d} us", .{ thread.id, timeout_us });
 
-    // FIXME: Can overflow?
-    thread.wait_timeout_time = riscv.time.read() + proc.ticks_per_us * timeout_us;
+    thread.wait_timeout_time = riscv.time.read() +| proc.ticks_per_us *| timeout_us;
 
     lock.lock();
     defer lock.unlock();
