@@ -586,6 +586,7 @@ pub fn allocateThread(
     thread.context.a1 = a1;
     thread.priority = priority;
     scheduler.enqueue(thread);
+    scheduler.wakeHarts(1);
 
     return capability.toHandle();
 }
