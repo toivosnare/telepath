@@ -205,8 +205,6 @@ pub fn main() usize {
                 assert(index == interrupt_index);
                 assert(syscall.unpackResult(syscall.SynchronizeError!usize, events[interrupt_index].result) catch 1 == 0);
 
-                syscall.ack(uart_handle) catch unreachable;
-
                 var rx_w = rx_channel.write_index.load(.acquire);
                 const rx_r = rx_channel.read_index.load(.acquire);
 
@@ -218,6 +216,8 @@ pub fn main() usize {
                 }
                 rx_channel.write_index.store(rx_w, .release);
                 signals[rx_channel_index].count = 1;
+
+                syscall.ack(uart_handle) catch unreachable;
             }
         }
     }
