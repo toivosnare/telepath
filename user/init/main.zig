@@ -121,14 +121,16 @@ fn loadElf(elf_bytes: []const u8, service_map: *ServiceMap) !Handle {
         return error.InvalidExecutable;
 
     const process = try syscall.processAllocate(.self);
-    var args = std.BoundedArray(Handle, 3).init(0) catch unreachable;
+    var handles = std.BoundedArray(Handle, 16){};
 
     var it = header.program_header_iterator(&stream);
     while (try it.next()) |program_header| {
         if (program_header.p_type == elf.PT_LOAD) {
-            try handleLoadSegment(process, program_header, elf_bytes);
+            try handleLoadSegment(process, program_header, elf_bytes[program_header.p_offset..][0..program_header.p_filesz]);
+        } else if (program_header.p_type == service.handles_header_type) {
+            try handleLoadSegment(process, program_header, mem.sliceAsBytes(handles.constSlice()));
         } else if (program_header.p_type >= elf.PT_LOOS and program_header.p_type <= elf.PT_HIOS) {
-            try handleServiceSegment(process, program_header, service_map, &args);
+            try handles.append(try handleServiceSegment(process, program_header, service_map));
         }
     }
 
@@ -138,13 +140,10 @@ fn loadElf(elf_bytes: []const u8, service_map: *ServiceMap) !Handle {
     const stack_start: [*]align(page_size) u8 = stack_end - stack_size * page_size;
     _ = try syscall.regionMap(process, region, stack_start);
 
-    const args_slice = args.constSlice();
-    const a0 = if (args_slice.len > 0) @intFromEnum(args_slice[0]) else 0;
-    const a1 = if (args_slice.len > 1) @intFromEnum(args_slice[1]) else 0;
-    return syscall.threadAllocate(.self, process, @ptrFromInt(header.entry), stack_end, 7, a0, a1);
+    return syscall.threadAllocate(.self, process, @ptrFromInt(header.entry), stack_end, 7, 0, 0);
 }
 
-fn handleLoadSegment(process: Handle, header: elf.Elf64_Phdr, elf_bytes: []const u8) !void {
+fn handleLoadSegment(process: Handle, header: elf.Elf64_Phdr, source: []const u8) !void {
     const start_address = mem.alignBackward(usize, header.p_vaddr, page_size);
     const end_address = mem.alignForward(usize, header.p_vaddr + header.p_memsz, page_size);
     const size = (end_address - start_address) / page_size;
@@ -155,16 +154,16 @@ fn handleLoadSegment(process: Handle, header: elf.Elf64_Phdr, elf_bytes: []const
     };
 
     const region = try syscall.regionAllocate(.self, size, .{ .read = true, .write = true, .execute = permissions.execute }, null);
-    const source = elf_bytes.ptr + header.p_offset;
     const offset = header.p_vaddr % page_size;
-    try syscall.regionWrite(.self, region, source, offset, header.p_filesz);
+    try syscall.regionWrite(.self, region, source.ptr, offset, source.len);
 
     const shared_region = try syscall.regionShare(.self, region, process, permissions);
     try syscall.regionFree(.self, region);
     _ = try syscall.regionMap(process, shared_region, @ptrFromInt(start_address));
 }
 
-fn handleServiceSegment(process: Handle, header: elf.Elf64_Phdr, service_map: *ServiceMap, args: *std.BoundedArray(Handle, 3)) !void {
+/// Returns the handle that the process has to the service provider.
+fn handleServiceSegment(process: Handle, header: elf.Elf64_Phdr, service_map: *ServiceMap) !Handle {
     const start_address = mem.alignBackward(usize, header.p_vaddr, page_size);
     const end_address = mem.alignForward(usize, header.p_vaddr + header.p_memsz, page_size);
     const size = (end_address - start_address) / page_size;
@@ -174,16 +173,17 @@ fn handleServiceSegment(process: Handle, header: elf.Elf64_Phdr, service_map: *S
         .execute = header.p_flags & elf.PF_X != 0,
     };
 
-    const region = if (header.p_flags & service.Flags.mask_p != 0) blk: {
+    const region, const provider_handle: Handle = if (header.p_flags & service.Flags.mask_p != 0) blk: {
         const region = try syscall.regionAllocate(process, size, permissions, null);
         try service_map.put(header.p_type, .{ .process = process, .region = region });
-        break :blk region;
+        break :blk .{ region, .self };
     } else blk: {
         const service_provider = service_map.get(header.p_type) orelse return error.ServiceMissing;
         const provider_handle = try syscall.processShare(.self, service_provider.process, process, .{});
-        args.append(provider_handle) catch {};
-        break :blk try syscall.regionShare(service_provider.process, service_provider.region, process, permissions);
+        const region = try syscall.regionShare(service_provider.process, service_provider.region, process, permissions);
+        break :blk .{ region, provider_handle };
     };
 
     _ = try syscall.regionMap(process, region, @ptrFromInt(start_address));
+    return provider_handle;
 }

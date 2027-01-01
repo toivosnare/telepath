@@ -27,6 +27,9 @@ pub fn hash(comptime Service: type) u32 {
     return result;
 }
 
+/// Program header type of the segment that has a handle for each service of the program.
+pub const handles_header_type = std.elf.PT_LOOS;
+
 pub const Flags = packed struct(u4) {
     executable: bool,
     writable: bool,

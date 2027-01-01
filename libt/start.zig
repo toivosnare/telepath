@@ -9,24 +9,22 @@ comptime {
         @export(&_start, .{ .name = "_start" });
 }
 
-fn _start(a0: usize, a1: usize, a2: usize) callconv(.C) noreturn {
-    var args: [3]usize = .{ a0, a1, a2 };
-
+fn _start() callconv(.C) noreturn {
     const bad_main_ret = "expected return type of main to be 'void', '!void', 'noreturn', 'usize', or '!usize'";
     const ReturnType = @typeInfo(@TypeOf(root.main)).@"fn".return_type.?;
     const exit_code: usize = switch (@typeInfo(ReturnType)) {
-        .noreturn => root.main(&args),
+        .noreturn => root.main(),
         .void => blk: {
-            root.main(&args);
+            root.main();
             break :blk 0;
         },
         .int => blk: {
             if (ReturnType != usize)
                 @compileError(bad_main_ret);
-            break :blk root.main(&args);
+            break :blk root.main();
         },
         .error_union => blk: {
-            const result = root.main(&args) catch break :blk 1;
+            const result = root.main() catch break :blk 1;
             const NormalType = @TypeOf(result);
             switch (@typeInfo(NormalType)) {
                 .void => break :blk 0,

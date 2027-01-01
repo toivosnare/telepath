@@ -12,8 +12,7 @@ comptime {
 extern var serial: service.SerialDriver;
 const writer = serial.tx.writer();
 
-pub fn main(args: []usize) !void {
-    _ = args;
+pub fn main() !void {
     try writer.writeAll("Hello from smp-test.\n");
 
     // Allocate and map a stack for the thread.

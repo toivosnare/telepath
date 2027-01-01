@@ -37,9 +37,7 @@ const Client = extern struct {
     response: Channel(RtcDriver.Response, RtcDriver.channel_capacity, .transmit),
 };
 
-pub fn main(args: []usize) !void {
-    _ = args;
-
+pub fn main() !void {
     const writer = serial.tx.writer();
     try writer.writeAll("Initializing goldfish-rtc driver.\n");
 

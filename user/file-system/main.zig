@@ -66,8 +66,7 @@ const MasterBootRecord = extern struct {
     }
 };
 
-pub fn main(args: []usize) !void {
-    _ = args;
+pub fn main() !void {
     try writer.writeAll("Initializing file system.\n");
 
     var gpa = std.heap.GeneralPurposeAllocator(.{

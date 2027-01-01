@@ -23,9 +23,7 @@ const Client = struct {
 
 var clients: std.MultiArrayList(Client) = .empty;
 
-pub fn main(args: []usize) !void {
-    _ = args;
-
+pub fn main() !void {
     var gpa_state: std.heap.DebugAllocator(.{
         .thread_safe = false,
         .safety = false,

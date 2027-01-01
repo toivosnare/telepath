@@ -86,6 +86,8 @@ fn generateLinkerScript(exe: *Step.Compile, options: []const ServiceOptions) Bui
         };
         writer.print("{s} 0x{x} FLAGS(0x{x});\n", .{ option.name, service.hash(option.service), @as(u4, @bitCast(flags)) }) catch @panic("OOM");
     }
+    if (options.len > 0)
+        writer.print("handles 0x{x} FLAGS(0x4);\n", .{service.handles_header_type}) catch @panic("OOM");
     writer.writeAll("}\n\n") catch @panic("OOM");
 
     writer.writeAll(
@@ -104,6 +106,12 @@ fn generateLinkerScript(exe: *Step.Compile, options: []const ServiceOptions) Bui
             ".{0s} (TYPE = SHT_NOBITS) : ALIGN(0x1000) {{ {0s} = .; . += 0x{1x}; }} :{0s}\n",
             .{ option.name, service_size },
         ) catch @panic("OOM");
+    }
+    if (options.len > 0) {
+        writer.writeAll(".handles (TYPE = SHT_NOBITS) : ALIGN(0x1000) {") catch @panic("OOM");
+        inline for (options) |option|
+            writer.print(" {s}_handle = .; . += 8;", .{option.name}) catch @panic("OOM");
+        writer.writeAll(" } :handles\n") catch @panic("OOM");
     }
     writer.writeAll("}\n") catch @panic("OOM");
 

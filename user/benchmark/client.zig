@@ -14,19 +14,19 @@ comptime {
 }
 
 extern var control: interface.Control;
+extern const control_handle: Handle;
 extern var serial: service.SerialDriver;
 const writer = serial.tx.writer();
 
-pub fn main(args: []usize) !void {
+pub fn main() !void {
     try writer.writeAll("Benchmark starting.\n");
 
     const page_size = std.heap.pageSize();
-    const server: Handle = @enumFromInt(args[0]);
 
     for (0..interface.client_count) |client_index| {
         const region = try syscall.regionAllocate(.self, 1, .{ .read = true, .write = true }, null);
         const region_ptr = try syscall.regionMap(.self, region, null);
-        const region_shared = try syscall.regionShare(.self, region, server, .{ .read = true, .write = true });
+        const region_shared = try syscall.regionShare(.self, region, control_handle, .{ .read = true, .write = true });
         control.register.request = region_shared;
         control.register.call();
 

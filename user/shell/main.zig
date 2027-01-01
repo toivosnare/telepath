@@ -18,19 +18,14 @@ comptime {
 extern var serial_driver: service.SerialDriver;
 extern var block_driver: service.BlockDriver;
 extern var root_directory: service.Directory;
+extern const root_directory_handle: Handle;
 extern var rtc_driver: service.RtcDriver;
 
 const page_size = std.heap.pageSize();
 
-pub fn main(args: []usize) !void {
+pub fn main() !void {
     const writer = serial_driver.tx.writer();
     const reader = serial_driver.rx.reader();
-
-    const file_system_handle: Handle = @enumFromInt(args[0]);
-    if (file_system_handle == .self) {
-        try writer.print("Invalid file system handle: {d}\n", .{args[0]});
-        return error.InvalidHandle;
-    }
 
     const buf_handle = try syscall.regionAllocate(.self, 1, .{ .read = true, .write = true }, null);
     defer syscall.regionFree(.self, buf_handle) catch {};
@@ -38,7 +33,7 @@ pub fn main(args: []usize) !void {
     const buf_ptr = try syscall.regionMap(.self, buf_handle, null);
     defer _ = syscall.regionUnmap(.self, buf_ptr) catch {};
 
-    const shared_buf_handle = try syscall.regionShare(.self, buf_handle, file_system_handle, .{ .read = true, .write = true });
+    const shared_buf_handle = try syscall.regionShare(.self, buf_handle, root_directory_handle, .{ .read = true, .write = true });
 
     const command_max_length = 512;
     var command: [command_max_length]u8 = undefined;
@@ -82,9 +77,9 @@ pub fn main(args: []usize) !void {
         } else if (mem.eql(u8, verb, "write")) {
             try write(&it, writer);
         } else if (mem.eql(u8, verb, "ls")) {
-            try ls(&it, writer, shared_buf_handle, buf_ptr, file_system_handle);
+            try ls(&it, writer, shared_buf_handle, buf_ptr, root_directory_handle);
         } else if (mem.eql(u8, verb, "cat")) {
-            try cat(&it, writer, shared_buf_handle, buf_ptr, file_system_handle);
+            try cat(&it, writer, shared_buf_handle, buf_ptr, root_directory_handle);
         } else if (mem.eql(u8, verb, "sync")) {
             try sync(&it, writer);
         } else if (mem.eql(u8, verb, "exit")) {

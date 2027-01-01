@@ -157,9 +157,7 @@ const Ns16550A = packed struct {
     }
 };
 
-pub fn main(args: []usize) usize {
-    _ = args;
-
+pub fn main() usize {
     const physical_address = 0x10000000;
     const interrupt_source = 0x0a;
     const region = syscall.regionAllocate(.self, 1, .{ .read = true, .write = true }, @ptrFromInt(physical_address)) catch unreachable;

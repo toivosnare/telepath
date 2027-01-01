@@ -114,8 +114,7 @@ var queue: Queue = undefined;
 var requests: [Queue.length]Request = undefined;
 var requests_physical_address: usize = undefined;
 
-pub fn main(args: []usize) !usize {
-    _ = args;
+pub fn main() !usize {
     const writer = serial.tx.writer();
     try writer.writeAll("Initializing virtio-blk driver.\n");
 
