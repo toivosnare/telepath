@@ -70,11 +70,11 @@ pub const MmioRegisters = extern struct {
 };
 
 pub fn Queue(l: usize) type {
-    return struct {
-        descriptors: [length]Descriptor,
+    return extern struct {
+        descriptors: [length]Descriptor align(16),
+        available: Available align(2),
+        used: Used align(4),
         free_list_head: Index,
-        available: Available,
-        used: Used,
 
         pub const Self = @This();
         pub const length = l;

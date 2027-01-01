@@ -65,6 +65,7 @@ const Request = extern struct {
 
         const request = &requests[idx[0]];
         request.type = if (write) .out else .in;
+        request.reserved = 0;
         request.sector_index = sector_index;
         request.token = token;
         request.status = 22;
@@ -88,9 +89,8 @@ const Request = extern struct {
         d2.next = Queue.chain_end;
 
         queue.available.ring[queue.available.index % Queue.length] = idx[0];
-        // @fence(.seq_cst);
-        queue.available.index +%= 1;
-        // @fence(.seq_cst);
+        @atomicStore(Queue.Index, &queue.available.index, queue.available.index +% 1, .release);
+        libt.ioWriteBarrier();
         regs.queue_notify.index = 0;
     }
 
@@ -232,7 +232,7 @@ pub fn main() !usize {
                 regs.interrupt_acknowledge = @bitCast(regs.interrupt_status);
                 syscall.ack(disk_handle) catch unreachable;
 
-                while (used_idx != queue.used.index) : (used_idx +%= 1) {
+                while (used_idx != @atomicLoad(Queue.Index, &queue.used.index, .acquire)) : (used_idx +%= 1) {
                     const chain_index: Queue.Index = @intCast(queue.used.ring[used_idx % Queue.length].id);
                     const request = &requests[chain_index];
                     freeDescriptors(chain_index);
