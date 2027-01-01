@@ -74,7 +74,7 @@ pub fn allocateProcess(self: *Process) !Handle {
 
     const capability = try Capability.allocate();
     capability.owner = self;
-    capability.permissions = .{ .share = true };
+    capability.permissions = .{ .control = true };
     capability.object = .{ .process = process };
     capability.start_address = null;
 
@@ -136,7 +136,7 @@ pub fn shareProcess(
             return error.InvalidParameter;
 
         const target_process_capability = try Capability.get(target_process_handle, self);
-        if (permissions.share and !target_process_capability.permissions.share)
+        if (permissions.control and !target_process_capability.permissions.control)
             return error.NoPermission;
 
         const process = try target_process_capability.process(self);
@@ -158,7 +158,7 @@ fn receiveProcess(
     if (self.hasProcess(target_process)) |old_capability| {
         const old_permissions = &old_capability.permissions;
         old_permissions.* = .{
-            .share = old_permissions.share or permissions.share,
+            .control = old_permissions.control or permissions.control,
         };
 
         return old_capability.toHandle();
@@ -166,7 +166,7 @@ fn receiveProcess(
         const new_capability = try Capability.allocate();
         new_capability.owner = self;
         new_capability.permissions = .{
-            .share = permissions.share,
+            .control = permissions.control,
         };
         new_capability.object = .{ .process = target_process };
         new_capability.start_address = null;
@@ -573,6 +573,8 @@ pub fn allocateThread(
 
     const target_process_capability = try Capability.get(target_process_handle, self);
     const target_process = try target_process_capability.process(self);
+    if (!target_process_capability.permissions.control)
+        return error.NoPermission;
 
     const thread = try proc.allocateThread();
     errdefer proc.freeThread(thread);

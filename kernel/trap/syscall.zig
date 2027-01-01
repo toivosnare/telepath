@@ -45,7 +45,7 @@ pub fn processShare(thread: *Thread) ProcessShareError!usize {
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
     defer owner_process.unref(thread);
-    const recipient_process = try getProcess(calling_process, recipient_process_handle);
+    const recipient_process = try getRecipientProcess(calling_process, recipient_process_handle);
     defer recipient_process.unref(thread);
     return usizeFromHandle(try owner_process.shareProcess(target_process_handle, recipient_process, permissions, thread));
 }
@@ -100,7 +100,7 @@ pub fn regionShare(thread: *Thread) RegionShareError!usize {
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
     defer owner_process.unref(thread);
-    const recipient_process = try getProcess(calling_process, recipient_process_handle);
+    const recipient_process = try getRecipientProcess(calling_process, recipient_process_handle);
     defer recipient_process.unref(thread);
     return usizeFromHandle(try owner_process.shareRegion(target_region_handle, recipient_process, permissions));
 }
@@ -230,7 +230,7 @@ pub fn threadShare(thread: *Thread) ThreadShareError!usize {
 
     const owner_process = try getProcess(calling_process, owner_process_handle);
     defer owner_process.unref(thread);
-    const recipient_process = try getProcess(calling_process, recipient_process_handle);
+    const recipient_process = try getRecipientProcess(calling_process, recipient_process_handle);
     defer recipient_process.unref(thread);
     return usizeFromHandle(try owner_process.shareThread(target_thread_handle, recipient_process, permissions));
 }
@@ -298,6 +298,20 @@ fn handleFromUsize(@"usize": usize) Handle {
 
 /// The caller must release the reference to the returned process.
 fn getProcess(owner_process: *Process, process_handle: Handle) !*Process {
+    owner_process.lock.lock();
+    defer owner_process.lock.unlock();
+
+    const process_capability = try Capability.get(process_handle, owner_process);
+    const process = try process_capability.process(owner_process);
+    if (!process_capability.permissions.control)
+        return error.NoPermission;
+    process.ref();
+    return process;
+}
+
+/// Sharing with a process does not require the control permission.
+/// The caller must release the reference to the returned process.
+fn getRecipientProcess(owner_process: *Process, process_handle: Handle) !*Process {
     owner_process.lock.lock();
     defer owner_process.lock.unlock();
 

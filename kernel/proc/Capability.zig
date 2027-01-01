@@ -29,7 +29,7 @@ const Object = union(Tag) {
 };
 
 const Permissions = packed struct {
-    share: bool = false,
+    control: bool = false,
     read: bool = false,
     write: bool = false,
     execute: bool = false,
@@ -37,7 +37,7 @@ const Permissions = packed struct {
     kill: bool = false,
 
     pub const all: Permissions = .{
-        .share = true,
+        .control = true,
         .read = true,
         .write = true,
         .execute = true,

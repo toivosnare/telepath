@@ -138,7 +138,7 @@ pub fn ack(source: u32) AckError!void {
 }
 
 pub const ProcessPermissions = packed struct(u64) {
-    share: bool = false,
+    control: bool = false,
     padding: u63 = 0,
 };
 
