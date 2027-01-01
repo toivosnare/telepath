@@ -179,11 +179,11 @@ pub fn main() !usize {
     regs.queue_device_low = @intCast(used & 0xFFFFFFFF);
     regs.queue_device_high = @intCast(used >> 32);
 
+    queue.init();
+
     regs.queue_ready = 1;
 
     regs.status |= @intFromEnum(Status.driver_ok);
-
-    queue.init();
 
     requests_physical_address = @intFromPtr(syscall.processTranslate(.self, &requests) catch unreachable);
 
