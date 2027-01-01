@@ -151,11 +151,12 @@ pub fn allocateProcess() !*Process {
     defer process_free_list_lock.unlock();
 
     if (process_free_list_head) |head| {
+        const page_table: PageTable.Ptr = @ptrCast(try mm.page_allocator.allocate(0));
         process_free_list_head = head.next;
         head.* = .{ .process = undefined };
         const process = &head.process;
 
-        process.page_table = @ptrCast(try mm.page_allocator.allocate(0));
+        process.page_table = page_table;
         process.lock = .{};
         process.id = next_pid.fetchAdd(1, .monotonic);
         process.ref_count = .init(1);
