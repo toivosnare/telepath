@@ -257,6 +257,8 @@ pub fn exit(thread: *Thread) noreturn {
     log.debug("exit", .{});
     const exit_code = thread.context.a1;
     const hart_index = thread.context.hart_index;
+    if (thread.process == &proc.process_table[0].process)
+        log.warn("Init exited with code {d}", .{exit_code});
     thread.exit(exit_code);
     proc.scheduler.scheduleNext(null, hart_index);
 }
