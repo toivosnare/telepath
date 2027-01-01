@@ -64,7 +64,7 @@ pub fn main() !void {
         if (program_header.p_type != elf.PT_LOAD)
             continue;
         const buffer = try allocator.alloc(u8, program_header.p_filesz);
-        const bytes_read = try input_file.pread(buffer, program_header.p_offset);
+        const bytes_read = try input_file.preadAll(buffer, program_header.p_offset);
         assert(bytes_read == program_header.p_filesz);
         try stdout.writeAll(buffer);
     }
