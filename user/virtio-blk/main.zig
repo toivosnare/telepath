@@ -89,7 +89,7 @@ const Request = extern struct {
 
         queue.available.ring[queue.available.index % Queue.length] = idx[0];
         // @fence(.seq_cst);
-        queue.available.index += 1;
+        queue.available.index +%= 1;
         // @fence(.seq_cst);
         regs.queue_notify.index = 0;
     }
@@ -232,7 +232,7 @@ pub fn main() !usize {
                 regs.interrupt_acknowledge = @bitCast(regs.interrupt_status);
                 syscall.ack(disk_handle) catch unreachable;
 
-                while (used_idx != queue.used.index) : (used_idx += 1) {
+                while (used_idx != queue.used.index) : (used_idx +%= 1) {
                     const chain_index: Queue.Index = @intCast(queue.used.ring[used_idx % Queue.length].id);
                     const request = &requests[chain_index];
                     freeDescriptors(chain_index);
