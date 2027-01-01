@@ -561,7 +561,7 @@ pub fn Fifo(
             }
 
             pub fn readAssumeCapacity(self: *const Slice, e: []Element) void {
-                assert(self.length() <= e.len);
+                assert(self.length() >= e.len);
                 const first_part_len = @min(self.first_part.len, e.len);
                 const second_part_len = e.len - first_part_len;
                 @memcpy(e.ptr, self.first_part[0..first_part_len]);
