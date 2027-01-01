@@ -1,7 +1,7 @@
 const std = @import("std");
 const elf = std.elf;
 const tar = std.tar;
-const io = std.io;
+const Io = std.Io;
 const heap = std.heap;
 const math = std.math;
 const mem = std.mem;
@@ -12,6 +12,7 @@ const service = libt.service;
 const Handle = libt.Handle;
 
 pub const os = libt;
+pub const std_options_debug_io: std.Io = .failing;
 pub const std_options = libt.std_options;
 
 const page_size = heap.pageSize();
@@ -77,10 +78,10 @@ export fn _start() callconv(.naked) noreturn {
 }
 
 pub fn main() usize {
-    var gpa = heap.GeneralPurposeAllocator(.{
+    var gpa: heap.DebugAllocator(.{
         .thread_safe = false,
         .safety = false,
-    }){};
+    }) = .init;
     const allocator = gpa.allocator();
 
     var driver_map = DriverMap.init(allocator);
@@ -110,40 +111,42 @@ pub fn main() usize {
 fn populateDriverMap(driver_map: *DriverMap, allocator: Allocator) !void {
     const driver_archive = @embedFile("driver_archive.tar");
 
-    var stream = io.fixedBufferStream(driver_archive);
+    var reader = Io.Reader.fixed(driver_archive);
     var file_name_buffer: [32]u8 = undefined;
     var link_name_buffer: [32]u8 = undefined;
-    var it = tar.iterator(stream.reader(), .{
+    var it = tar.Iterator.init(&reader, .{
         .file_name_buffer = &file_name_buffer,
         .link_name_buffer = &link_name_buffer,
     });
 
     while (try it.next()) |file| {
-        const file_data = driver_archive[stream.pos..][0..file.size];
+        const file_data = driver_archive[reader.seek..][0..file.size];
         const file_name = try allocator.dupe(u8, file.name);
         try driver_map.put(file_name, file_data);
     }
 }
 
 fn loadElf(elf_bytes: []const u8, service_map: *ServiceMap) !Handle {
-    var stream = io.fixedBufferStream(elf_bytes);
-    const header = try elf.Header.read(&stream);
+    var reader = Io.Reader.fixed(elf_bytes);
+    const header = try elf.Header.read(&reader);
     if (header.machine != .RISCV)
         return error.InvalidExecutable;
     if (!header.is_64)
         return error.InvalidExecutable;
 
     const process = try syscall.processAllocate(.self);
-    var handles = std.BoundedArray(Handle, 16){};
+    var handles_buf: [16]Handle = undefined;
+    var handles: std.ArrayList(Handle) = .initBuffer(&handles_buf);
 
-    var it = header.program_header_iterator(&stream);
+    var it = header.iterateProgramHeadersBuffer(elf_bytes);
     while (try it.next()) |program_header| {
-        if (program_header.p_type == elf.PT_LOAD) {
-            try handleLoadSegment(process, program_header, elf_bytes[program_header.p_offset..][0..program_header.p_filesz]);
-        } else if (program_header.p_type == service.handles_header_type) {
-            try handleLoadSegment(process, program_header, mem.sliceAsBytes(handles.constSlice()));
-        } else if (program_header.p_type >= elf.PT_LOOS and program_header.p_type <= elf.PT_HIOS) {
-            try handles.append(try handleServiceSegment(process, program_header, service_map));
+        const p_type = @intFromEnum(program_header.type);
+        if (program_header.type == .LOAD) {
+            try handleLoadSegment(process, program_header, elf_bytes[program_header.offset..][0..program_header.filesz]);
+        } else if (p_type == service.handles_header_type) {
+            try handleLoadSegment(process, program_header, mem.sliceAsBytes(handles.items));
+        } else if (p_type > @intFromEnum(elf.PT.LOOS) and p_type <= @intFromEnum(elf.PT.HIOS)) {
+            try handles.appendBounded(try handleServiceSegment(process, program_header, service_map));
         }
     }
 
@@ -156,18 +159,18 @@ fn loadElf(elf_bytes: []const u8, service_map: *ServiceMap) !Handle {
     return syscall.threadAllocate(.self, process, @ptrFromInt(header.entry), stack_end, 7, 0, 0);
 }
 
-fn handleLoadSegment(process: Handle, header: elf.Elf64_Phdr, source: []const u8) !void {
-    const start_address = mem.alignBackward(usize, header.p_vaddr, page_size);
-    const end_address = mem.alignForward(usize, header.p_vaddr + header.p_memsz, page_size);
+fn handleLoadSegment(process: Handle, header: elf.Elf64.Phdr, source: []const u8) !void {
+    const start_address = mem.alignBackward(usize, header.vaddr, page_size);
+    const end_address = mem.alignForward(usize, header.vaddr + header.memsz, page_size);
     const size = (end_address - start_address) / page_size;
     const permissions: syscall.RegionPermissions = .{
-        .read = header.p_flags & elf.PF_R != 0,
-        .write = header.p_flags & elf.PF_W != 0,
-        .execute = header.p_flags & elf.PF_X != 0,
+        .read = header.flags.R,
+        .write = header.flags.W,
+        .execute = header.flags.X,
     };
 
     const region = try syscall.regionAllocate(.self, size, .{ .read = true, .write = true, .execute = permissions.execute }, null);
-    const offset = header.p_vaddr % page_size;
+    const offset = header.vaddr % page_size;
     try syscall.regionWrite(.self, region, source.ptr, offset, source.len);
 
     const shared_region = try syscall.regionShare(.self, region, process, permissions);
@@ -176,25 +179,27 @@ fn handleLoadSegment(process: Handle, header: elf.Elf64_Phdr, source: []const u8
 }
 
 /// Returns the handle that the process has to the service provider or to the interrupt of the device.
-fn handleServiceSegment(process: Handle, header: elf.Elf64_Phdr, service_map: *ServiceMap) !Handle {
-    const start_address = mem.alignBackward(usize, header.p_vaddr, page_size);
-    const end_address = mem.alignForward(usize, header.p_vaddr + header.p_memsz, page_size);
+fn handleServiceSegment(process: Handle, header: elf.Elf64.Phdr, service_map: *ServiceMap) !Handle {
+    const start_address = mem.alignBackward(usize, header.vaddr, page_size);
+    const end_address = mem.alignForward(usize, header.vaddr + header.memsz, page_size);
     const size = (end_address - start_address) / page_size;
     const permissions: syscall.RegionPermissions = .{
-        .read = header.p_flags & elf.PF_R != 0,
-        .write = header.p_flags & elf.PF_W != 0,
-        .execute = header.p_flags & elf.PF_X != 0,
+        .read = header.flags.R,
+        .write = header.flags.W,
+        .execute = header.flags.X,
     };
+    const p_type = @intFromEnum(header.type);
+    const p_flags: u32 = @bitCast(header.flags);
 
-    const region, const handle: Handle = if (header.p_flags & service.Flags.mask_p != 0) blk: {
+    const region, const handle: Handle = if (p_flags & service.Flags.mask_p != 0) blk: {
         const region = try syscall.regionAllocate(process, size, permissions, null);
-        try service_map.put(header.p_type, .{ .process = process, .region = region });
+        try service_map.put(p_type, .{ .process = process, .region = region });
         break :blk .{ region, .self };
-    } else if (findDevice(header.p_type)) |device| blk: {
+    } else if (findDevice(p_type)) |device| blk: {
         const region = try syscall.regionAllocate(process, size, permissions, @ptrFromInt(device.address));
         break :blk .{ region, try syscall.interruptAllocate(process, device.interrupt) };
     } else blk: {
-        const service_provider = service_map.get(header.p_type) orelse return error.ServiceMissing;
+        const service_provider = service_map.get(p_type) orelse return error.ServiceMissing;
         const provider_handle = try syscall.processShare(.self, service_provider.process, process, .{});
         const region = try syscall.regionShare(service_provider.process, service_provider.region, process, permissions);
         break :blk .{ region, provider_handle };

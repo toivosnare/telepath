@@ -1,5 +1,4 @@
 const std = @import("std");
-const datetime = @import("datetime").datetime;
 const libt = @import("libt");
 const service = libt.service;
 const Channel = service.Channel;
@@ -38,7 +37,8 @@ const Client = extern struct {
 };
 
 pub fn main() !void {
-    const writer = serial.tx.writer();
+    var tx_writer = serial.tx.writer(&.{});
+    const writer = &tx_writer.interface;
     try writer.writeAll("Initializing goldfish-rtc driver.\n");
 
     const goldfish: *volatile GoldfishRtc = &rtc;
@@ -62,14 +62,17 @@ fn timestamp(goldfish: *volatile GoldfishRtc) RtcDriver.Response.Timestamp {
 }
 
 fn dateTime(goldfish: *volatile GoldfishRtc) RtcDriver.Response.DateTime {
-    const time: isize = @intCast(goldfish.read() / std.time.ns_per_ms);
-    const lib_date_time = datetime.Datetime.fromTimestamp(time);
+    const epoch_seconds: std.time.epoch.EpochSeconds = .{ .secs = goldfish.read() / std.time.ns_per_s };
+    const epoch_day = epoch_seconds.getEpochDay();
+    const year_day = epoch_day.calculateYearDay();
+    const month_day = year_day.calculateMonthDay();
+    const day_seconds = epoch_seconds.getDaySeconds();
     return .{
-        .year = lib_date_time.date.year,
-        .month = lib_date_time.date.month,
-        .day = lib_date_time.date.day,
-        .hours = lib_date_time.time.hour,
-        .minutes = lib_date_time.time.minute,
-        .seconds = lib_date_time.time.second,
+        .year = year_day.year,
+        .month = month_day.month.numeric(),
+        .day = month_day.day_index + 1,
+        .hours = day_seconds.getHoursIntoDay(),
+        .minutes = day_seconds.getMinutesIntoHour(),
+        .seconds = day_seconds.getSecondsIntoMinute(),
     };
 }

@@ -2,7 +2,7 @@
     .name = .libt,
     .version = "0.0.0",
     .fingerprint = 0x1711db08373eeb5b,
-    .minimum_zig_version = "0.14.0",
+    .minimum_zig_version = "0.17.0",
     .paths = .{
         "build.zig",
         "build.zig.zon",

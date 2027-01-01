@@ -138,7 +138,6 @@ fn Csr(comptime name: []const u8, comptime T: type) type {
         @compileError("T must be word sized.");
 
     return struct {
-        pub usingnamespace if (@typeInfo(T) == .@"struct") T else struct {};
         pub const Field = meta.FieldEnum(T);
         pub const Type = T;
 
@@ -159,7 +158,7 @@ fn Csr(comptime name: []const u8, comptime T: type) type {
         }
 
         pub inline fn set(comptime field: Field) void {
-            const field_type = meta.FieldType(T, field);
+            const field_type = @FieldType(T, @tagName(field));
             const field_size = @bitSizeOf(field_type);
             comptime var mask = (1 << field_size) - 1;
             const field_offset = @bitOffsetOf(T, @tagName(field));
@@ -171,7 +170,7 @@ fn Csr(comptime name: []const u8, comptime T: type) type {
         }
 
         pub inline fn clear(comptime field: Field) void {
-            const field_type = meta.FieldType(T, field);
+            const field_type = @FieldType(T, @tagName(field));
             const field_size = @bitSizeOf(field_type);
             comptime var mask = (1 << field_size) - 1;
             const field_offset = @bitOffsetOf(T, @tagName(field));

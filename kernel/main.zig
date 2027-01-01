@@ -162,9 +162,9 @@ export fn bootHartMain(boot_hart_id: Hart.Id, fdt_physical_start: PhysicalAddres
         const aligned_end_address = mem.alignForward(UserVirtualAddress, rh.load_address + rh.memory_size, @sizeOf(Page));
         const region_size_in_pages = (aligned_end_address - aligned_load_address) / @sizeOf(Page);
         const region_handle = init_process.allocateRegion(region_size_in_pages, .{
-            .read = rh.readable,
-            .write = rh.writable,
-            .execute = rh.executable,
+            .read = rh.flags.readable,
+            .write = rh.flags.writable,
+            .execute = rh.flags.executable,
         }, 0) catch @panic("allocateRegion");
         _ = init_process.mapRegion(region_handle, aligned_load_address) catch @panic("mapRegion");
 
@@ -227,7 +227,7 @@ export fn bootHartMain(boot_hart_id: Hart.Id, fdt_physical_start: PhysicalAddres
 
 extern fn trampoline(hart_index: Hart.Index, satp: riscv.satp.Type, kernel_offset: usize) align(@sizeOf(Page)) noreturn;
 
-extern fn secondaryHartEntry(hart_id: Hart.Id, hart_index: Hart.Index) callconv(.Naked) noreturn;
+extern fn secondaryHartEntry(hart_id: Hart.Id, hart_index: Hart.Index) callconv(.naked) noreturn;
 
 export fn secondaryHartMain(hart_index: Hart.Index) noreturn {
     trap.init();
@@ -244,7 +244,8 @@ var harts_ready: atomic.Value(usize) = atomic.Value(usize).init(0);
 
 export fn main(hart_index: Hart.Index) noreturn {
     if (hart_index == 0) {
-        writer.writeFn = writeFn;
+        writer_vtable.drain = drainFn;
+        writer.vtable = &writer_vtable;
         proc.onAddressTranslationEnabled();
         trap.onAddressTranslationEnabled(hart_index);
         mm.page_allocator.onAddressTranslationEnabled();
@@ -271,7 +272,9 @@ export fn main(hart_index: Hart.Index) noreturn {
     proc.scheduler.scheduleNext(null, hart_index);
 }
 
-pub fn panic(msg: []const u8, _: ?*std.builtin.StackTrace, _: ?usize) noreturn {
+pub const panic = std.debug.FullPanic(panicFn);
+
+fn panicFn(msg: []const u8, _: ?usize) noreturn {
     log.err("PANIC: {s}", .{msg});
     while (true) {
         asm volatile ("wfi");
@@ -282,7 +285,7 @@ var log_lock: Spinlock = .{};
 
 pub fn logFn(
     comptime level: std.log.Level,
-    comptime scope: @TypeOf(.EnumLiteral),
+    comptime scope: @EnumLiteral(),
     comptime format: []const u8,
     args: anytype,
 ) void {
@@ -292,11 +295,30 @@ pub fn logFn(
     writer.print(prefix ++ format ++ "\n", args) catch return;
 }
 
-var writer: std.io.AnyWriter = .{ .context = undefined, .writeFn = writeFn };
+var writer_vtable: std.Io.Writer.VTable = .{
+    .drain = drainFn,
+};
 
-fn writeFn(_: *const anyopaque, bytes: []const u8) !usize {
-    for (bytes) |b| {
-        if (sbi.legacy.consolePutChar(b) != .Success) @panic("consolePutChar");
+var writer: std.Io.Writer = .{
+    .vtable = &writer_vtable,
+    .buffer = &.{},
+};
+
+fn drainFn(w: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
+    _ = w;
+    var total: usize = 0;
+    for (data[0 .. data.len - 1]) |bytes| {
+        for (bytes) |b| {
+            if (sbi.legacy.consolePutChar(b) != .Success) @panic("consolePutChar");
+        }
+        total += bytes.len;
     }
-    return bytes.len;
+    const pattern = data[data.len - 1];
+    for (0..splat) |_| {
+        for (pattern) |b| {
+            if (sbi.legacy.consolePutChar(b) != .Success) @panic("consolePutChar");
+        }
+        total += pattern.len;
+    }
+    return total;
 }

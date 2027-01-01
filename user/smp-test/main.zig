@@ -10,7 +10,8 @@ comptime {
 }
 
 extern var serial: service.SerialDriver;
-const writer = serial.tx.writer();
+var tx_writer = serial.tx.writer(&.{});
+const writer = &tx_writer.interface;
 
 pub fn main() !void {
     try writer.writeAll("Hello from smp-test.\n");

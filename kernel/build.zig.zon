@@ -2,18 +2,18 @@
     .name = .kernel,
     .version = "0.0.0",
     .fingerprint = 0x5dd29aabb4c3ac51,
-    .minimum_zig_version = "0.14.0",
+    .minimum_zig_version = "0.17.0",
     .dependencies = .{
-        .@"dtb.zig" = .{
-            .url = "git+https://github.com/toivosnare/dtb.zig.git#e3bf9af2ae3200696c8c110ff9f91becb2dac696",
-            .hash = "dtb-0.0.0-4bks60g_AgD4YyTnv4D72Nb2wOsv1rSwnVnSj_GfBwF5",
+        .devicetree = .{
+            .url = "git+https://github.com/CascadeOS/zig-devicetree.git#2c8e3819942e6428952e4d8ce4eb5979981902b5",
+            .hash = "devicetree-4.0.1-cZRcrCCRAQCnly208pLV8GBrspHxNjMOf-kvriiMF5Li",
         },
         .libt = .{
             .path = "../libt",
         },
         .@"zig-sbi" = .{
-            .url = "git+https://github.com/toivosnare/zig-sbi.git#master",
-            .hash = "sbi-5.0.0-Muvb-urtAQCZT-a4wpNDbYZu159J-2l_KJBkXy8SyhXb",
+            .url = "git+https://github.com/toivosnare/zig-sbi.git#4b52c2b94e7c985ad3a5e422e3d877b56beae623",
+            .hash = "sbi-7.0.0-Muvb-uPxAQAyuWPkPSHWbRZ_CHRanTa8A2ab8rz0Xqgt",
         },
     },
     .paths = .{

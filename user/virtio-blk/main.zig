@@ -114,7 +114,8 @@ var requests: [Queue.length]Request = undefined;
 var requests_physical_address: usize = undefined;
 
 pub fn main() !usize {
-    const writer = serial.tx.writer();
+    var tx_writer = serial.tx.writer(&.{});
+    const writer = &tx_writer.interface;
     try writer.writeAll("Initializing virtio-blk driver.\n");
 
     const regs: *volatile virtio.MmioRegisters = &disk;

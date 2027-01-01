@@ -9,7 +9,7 @@ comptime {
         @export(&_start, .{ .name = "_start" });
 }
 
-fn _start() callconv(.C) noreturn {
+fn _start() callconv(.c) noreturn {
     const bad_main_ret = "expected return type of main to be 'void', '!void', 'noreturn', 'usize', or '!usize'";
     const ReturnType = @typeInfo(@TypeOf(root.main)).@"fn".return_type.?;
     const exit_code: usize = switch (@typeInfo(ReturnType)) {

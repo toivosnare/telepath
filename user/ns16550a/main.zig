@@ -16,7 +16,7 @@ extern var uart: Ns16550A;
 extern const uart_handle: libt.Handle;
 extern var client: service.SerialDriver;
 
-const Ns16550A = packed struct {
+const Ns16550A = extern struct {
     rbr_thr: u8,
     ier: packed struct(u8) {
         data_ready: bool,
@@ -27,7 +27,7 @@ const Ns16550A = packed struct {
         dma_rx_end: bool,
         dma_tx_end: bool,
     },
-    iir_fcr: packed union {
+    iir_fcr: extern union {
         iir: packed struct(u8) {
             interrupt_status: bool,
             interrupt_identification_code: enum(u3) {

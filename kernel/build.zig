@@ -1,11 +1,10 @@
 const std = @import("std");
-const CrossTarget = std.zig.CrossTarget;
 
 pub fn build(b: *std.Build) void {
     const target = b.resolveTargetQuery(.{ .cpu_arch = .riscv64, .os_tag = .freestanding, .abi = .none });
     const optimize = b.standardOptimizeOption(.{});
 
-    const @"dtb.zig" = b.dependency("dtb.zig", .{});
+    const devicetree = b.dependency("devicetree", .{});
     const libt = b.dependency("libt", .{});
     const @"zig-sbi" = b.dependency("zig-sbi", .{});
 
@@ -24,17 +23,17 @@ pub fn build(b: *std.Build) void {
         .code_model = .medium,
         .strip = false,
     });
+    kernel_module.addAssemblyFile(b.path("entry.S"));
+    kernel_module.addConfigHeader(entry_header);
+    kernel_module.addImport("DeviceTree", devicetree.module("DeviceTree"));
+    kernel_module.addImport("libt", libt.module("libt"));
+    kernel_module.addImport("sbi", @"zig-sbi".module("sbi"));
+
     const kernel = b.addExecutable(.{
         .name = "kernel",
         .root_module = kernel_module,
     });
-    kernel.addAssemblyFile(b.path("entry.S"));
-    kernel.setLinkerScript(b.path("kernel.ld"));
-    kernel.addIncludePath(entry_header.getOutput().dirname());
-    kernel.root_module.addImport("dtb", @"dtb.zig".module("dtb"));
-    kernel.root_module.addImport("libt", libt.module("libt"));
-    kernel.root_module.addImport("sbi", @"zig-sbi".module("sbi"));
+    kernel.linker_script = b.path("kernel.ld");
     kernel.entry = .{ .symbol_name = "bootHartEntry" };
-    kernel.step.dependOn(&entry_header.step);
     b.installArtifact(kernel);
 }

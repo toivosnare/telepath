@@ -555,8 +555,8 @@ const sector_hash_mask = sector_hash_bucket_count - 1;
 const name_hash_bucket_count = 128;
 const entry_count = 128;
 
-var name_hash_buckets: [name_hash_bucket_count]Bucket = .{null} ** name_hash_bucket_count;
-var sector_hash_buckets: [sector_hash_bucket_count]Bucket = .{null} ** sector_hash_bucket_count;
+var name_hash_buckets: [name_hash_bucket_count]Bucket = @splat(null);
+var sector_hash_buckets: [sector_hash_bucket_count]Bucket = @splat(null);
 var lru_list_head: ?*Entry = null;
 var lru_list_tail: ?*Entry = null;
 var entries: [entry_count]Entry = undefined;

@@ -1,11 +1,16 @@
 const std = @import("std");
 const Build = std.Build;
 const Step = Build.Step;
-const heap = std.heap;
 const mem = std.mem;
-const ArrayList = std.ArrayList;
 
-pub usingnamespace @import("root.zig");
+const root = @import("root.zig");
+pub const heap = root.heap;
+pub const service = root.service;
+pub const sync = root.sync;
+pub const syscall = root.syscall;
+pub const tix = root.tix;
+pub const address_space_end = root.address_space_end;
+pub const Handle = root.Handle;
 
 pub fn build(b: *Build) void {
     const target = b.standardTargetOptions(.{});
@@ -23,8 +28,6 @@ pub fn build(b: *Build) void {
     module.addOptions("options", options);
 }
 
-const service = @import("service.zig");
-
 pub const ServiceOptions = struct {
     name: []const u8,
     service: ?type = null,
@@ -38,7 +41,7 @@ pub fn addTelepathExecutable(
     root_source_file: Build.LazyPath,
     target: Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
-    service_options: []const ServiceOptions,
+    comptime service_options: []const ServiceOptions,
 ) *Step.Compile {
     const libt = b.dependency("libt", .{
         .target = target,
@@ -64,13 +67,11 @@ pub fn addTelepathExecutable(
     return exe;
 }
 
-fn generateLinkerScript(exe: *Step.Compile, options: []const ServiceOptions) Build.LazyPath {
-    var arena = heap.ArenaAllocator.init(heap.page_allocator);
-    defer arena.deinit();
-
-    var buffer = ArrayList(u8).init(arena.allocator());
-    defer buffer.deinit();
-    var writer = buffer.writer();
+fn generateLinkerScript(exe: *Step.Compile, comptime options: []const ServiceOptions) Build.LazyPath {
+    const b = exe.step.owner;
+    var allocating = std.Io.Writer.Allocating.init(b.allocator);
+    defer allocating.deinit();
+    const writer = &allocating.writer;
 
     writer.writeAll(
         \\PHDRS {
@@ -118,9 +119,8 @@ fn generateLinkerScript(exe: *Step.Compile, options: []const ServiceOptions) Bui
     }
     writer.writeAll("}\n") catch @panic("OOM");
 
-    const b = exe.step.owner;
     const linker_script_step = b.addWriteFiles();
     exe.step.dependOn(&linker_script_step.step);
     const linker_script_name = b.fmt("{s}.ld", .{exe.name});
-    return linker_script_step.add(linker_script_name, buffer.items);
+    return linker_script_step.add(linker_script_name, allocating.written());
 }

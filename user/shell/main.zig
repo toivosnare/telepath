@@ -1,7 +1,7 @@
 const std = @import("std");
 const assert = std.debug.assert;
 const fmt = std.fmt;
-const io = std.io;
+const Io = std.Io;
 const mem = std.mem;
 const math = std.math;
 const libt = @import("libt");
@@ -24,8 +24,11 @@ extern var rtc_driver: service.RtcDriver;
 const page_size = std.heap.pageSize();
 
 pub fn main() !void {
-    const writer = serial_driver.tx.writer();
-    const reader = serial_driver.rx.reader();
+    var tx_writer = serial_driver.tx.writer(&.{});
+    const writer = &tx_writer.interface;
+    var rx_buf: [64]u8 = undefined;
+    var rx_reader = serial_driver.rx.reader(&rx_buf);
+    const reader = &rx_reader.interface;
 
     const buf_handle = try syscall.regionAllocate(.self, 1, .{ .read = true, .write = true }, null);
     defer syscall.regionFree(.self, buf_handle) catch {};
@@ -37,8 +40,7 @@ pub fn main() !void {
 
     const command_max_length = 512;
     var command: [command_max_length]u8 = undefined;
-    var command_stream = io.fixedBufferStream(&command);
-    var command_writer = command_stream.writer();
+    var command_writer = Io.Writer.fixed(&command);
 
     const dt = rtc_driver.currentDateTime();
     try writer.writeAll("Telepath shell\nCurrent time is ");
@@ -51,11 +53,11 @@ pub fn main() !void {
         dt.seconds,
     });
     while (true) {
-        defer command_stream.reset();
+        defer command_writer.end = 0;
 
         try writer.writeAll("# ");
         while (true) {
-            const c = try reader.readByte();
+            const c = try reader.takeByte();
             if (c == '\n' or c == '\r') {
                 try writer.writeByte('\n');
                 break;
@@ -64,7 +66,7 @@ pub fn main() !void {
             try command_writer.writeByte(c);
         }
 
-        var it = mem.splitScalar(u8, command_stream.getWritten(), ' ');
+        var it = mem.splitScalar(u8, command_writer.buffered(), ' ');
         const verb = it.first();
 
         if (verb.len == 0) {
@@ -112,7 +114,7 @@ fn read(it: *mem.SplitIterator(u8, .scalar), writer: anytype) !void {
     assert(response.token == 0);
 
     if (response.success) {
-        try hexdump(&sector, writer);
+        try hexdump(&sector);
     } else {
         try writer.writeAll("Read failed\n");
     }
@@ -129,7 +131,7 @@ fn write(it: *mem.SplitIterator(u8, .scalar), writer: anytype) !void {
     };
 
     const sector_size = 512;
-    var sector: [sector_size]u8 = .{0} ** sector_size;
+    var sector: [sector_size]u8 = @splat(0);
     var i: usize = 0;
     while (it.next()) |byte_string| : (i += 1) {
         if (i >= sector_size)
@@ -237,28 +239,29 @@ fn sync(
     root_directory.sync();
 }
 
-fn hexdump(bytes: []const u8, writer: anytype) !void {
-    var bw = io.bufferedWriter(writer);
-    const buffered_writer = bw.writer();
+fn hexdump(bytes: []const u8) !void {
+    var buf: [256]u8 = undefined;
+    var tx_writer = serial_driver.tx.writer(&buf);
+    const writer = &tx_writer.interface;
 
     const row_length = 16;
     var it = mem.window(u8, bytes, row_length, row_length);
     var offset: usize = 0;
 
     while (it.next()) |row| : (offset += row_length) {
-        try buffered_writer.print("{x:0>8}  ", .{offset});
+        try writer.print("{x:0>8}  ", .{offset});
         for (row) |byte| {
-            try buffered_writer.print("{x:0>2} ", .{byte});
+            try writer.print("{x:0>2} ", .{byte});
         }
-        try buffered_writer.writeAll(" |");
+        try writer.writeAll(" |");
         for (row) |byte| {
             if (std.ascii.isPrint(byte)) {
-                try buffered_writer.print("{c}", .{byte});
+                try writer.print("{c}", .{byte});
             } else {
-                try buffered_writer.writeByte('.');
+                try writer.writeByte('.');
             }
         }
-        try buffered_writer.writeAll("|\n");
+        try writer.writeAll("|\n");
     }
-    try bw.flush();
+    try writer.flush();
 }

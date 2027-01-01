@@ -2,9 +2,7 @@ const std = @import("std");
 const math = std.math;
 const atomic = std.atomic;
 const assert = std.debug.assert;
-const io = std.io;
-const AnyWriter = io.AnyWriter;
-const AnyReader = io.AnyReader;
+const Io = std.Io;
 const Keccak = std.crypto.hash.sha3.Keccak(1600, 32, 0x06, 24);
 const libt = @import("root.zig");
 const Mutex = libt.sync.Mutex;
@@ -28,7 +26,7 @@ pub fn hash(name: []const u8) u32 {
 }
 
 /// Program header type of the segment that has a handle for each service of the program.
-pub const handles_header_type = std.elf.PT_LOOS;
+pub const handles_header_type: u32 = @intFromEnum(std.elf.PT.LOOS);
 
 pub const Flags = packed struct(u4) {
     executable: bool,
@@ -103,21 +101,28 @@ pub fn Channel(comptime T: type, comptime c: usize, comptime direction: enum { r
             return result;
         }
 
-        pub fn readSlice(self: *Self, result: []T) void {
+        pub fn readSliceShort(self: *Self, result: []T) usize {
+            if (direction == .transmit)
+                @compileError("Cannot read from transmit channel.");
+            if (result.len == 0)
+                return 0;
+
             self.mutex.lock();
             defer self.mutex.unlock();
 
+            while (self.isEmpty())
+                self.empty.wait(&self.mutex);
+
+            const n = @min(self.length, result.len);
+            self.readSliceLockedAssumeCapacity(result[0..n]);
+            self.full.notify(.one);
+            return n;
+        }
+
+        pub fn readSlice(self: *Self, result: []T) void {
             var bytes_read: usize = 0;
             while (bytes_read < result.len) {
-                while (self.isEmpty())
-                    self.empty.wait(&self.mutex);
-
-                const bytes_to_read = result.len - bytes_read;
-                const n = @min(self.length, bytes_to_read);
-                self.readSliceLockedAssumeCapacity(result[bytes_read..][0..n]);
-                bytes_read += n;
-
-                self.full.notify(.one);
+                bytes_read += self.readSliceShort(result[bytes_read..]);
             }
         }
 
@@ -155,20 +160,27 @@ pub fn Channel(comptime T: type, comptime c: usize, comptime direction: enum { r
         }
 
         pub fn writeSlice(self: *Self, slice: []const T) void {
+            if (slice.len == 0)
+                return;
+
             self.mutex.lock();
             defer self.mutex.unlock();
 
-            var bytes_written: usize = 0;
-            while (bytes_written < slice.len) {
-                while (self.isFull())
+            self.writeSliceLocked(slice);
+            self.empty.notify(.one);
+        }
+
+        fn writeSliceLocked(self: *Self, slice: []const T) void {
+            var remaining = slice;
+            while (remaining.len > 0) {
+                while (self.isFull()) {
+                    self.empty.notify(.one);
                     self.full.wait(&self.mutex);
+                }
 
-                const bytes_to_write = slice.len - bytes_written;
-                const n = @min(self.freeLength(), bytes_to_write);
-                self.writeSliceLockedAssumeCapacity(slice[bytes_written..][0..n]);
-                bytes_written += n;
-
-                self.empty.notify(.one);
+                const n = @min(self.freeLength(), remaining.len);
+                self.writeSliceLockedAssumeCapacity(remaining[0..n]);
+                remaining = remaining[n..];
             }
         }
 
@@ -250,29 +262,72 @@ pub fn Channel(comptime T: type, comptime c: usize, comptime direction: enum { r
             };
         };
 
-        fn writeFn(context: *const anyopaque, buffer: []const u8) !usize {
-            const self: *Self = @constCast(@alignCast(@ptrCast(context)));
-            self.writeSlice(buffer);
-            return buffer.len;
-        }
+        pub const Writer = struct {
+            channel: *Self,
+            interface: Io.Writer,
 
-        pub fn writer(self: *Self) AnyWriter {
+            fn drain(w: *Io.Writer, data: []const []const u8, splat: usize) Io.Writer.Error!usize {
+                const self: *Writer = @fieldParentPtr("interface", w);
+                self.channel.mutex.lock();
+                defer self.channel.mutex.unlock();
+
+                const buffered = w.buffered();
+                if (buffered.len > 0) {
+                    self.channel.writeSliceLocked(buffered);
+                    w.end = 0;
+                }
+                var total: usize = 0;
+                for (data[0 .. data.len - 1]) |slice| {
+                    self.channel.writeSliceLocked(slice);
+                    total += slice.len;
+                }
+                const pattern = data[data.len - 1];
+                for (0..splat) |_| {
+                    self.channel.writeSliceLocked(pattern);
+                    total += pattern.len;
+                }
+                if (buffered.len > 0 or total > 0)
+                    self.channel.empty.notify(.one);
+                return total;
+            }
+        };
+
+        pub fn writer(self: *Self, buffer: []u8) Writer {
+            if (T != u8)
+                @compileError("Writer only supported for u8 Element type.");
             return .{
-                .context = self,
-                .writeFn = writeFn,
+                .channel = self,
+                .interface = .{
+                    .vtable = &.{ .drain = Writer.drain },
+                    .buffer = buffer,
+                },
             };
         }
 
-        pub fn readFn(context: *const anyopaque, buffer: []u8) !usize {
-            const self: *Self = @constCast(@alignCast(@ptrCast(context)));
-            self.readSlice(buffer);
-            return buffer.len;
-        }
+        pub const Reader = struct {
+            channel: *Self,
+            interface: Io.Reader,
 
-        pub fn reader(self: *Self) AnyReader {
+            fn stream(r: *Io.Reader, w: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
+                const self: *Reader = @fieldParentPtr("interface", r);
+                const dest = limit.slice(try w.writableSliceGreedy(1));
+                const n = self.channel.readSliceShort(dest);
+                w.advance(n);
+                return n;
+            }
+        };
+
+        pub fn reader(self: *Self, buffer: []u8) Reader {
+            if (T != u8)
+                @compileError("Reader only supported for u8 Element type.");
             return .{
-                .context = self,
-                .readFn = readFn,
+                .channel = self,
+                .interface = .{
+                    .vtable = &.{ .stream = Reader.stream },
+                    .buffer = buffer,
+                    .seek = 0,
+                    .end = 0,
+                },
             };
         }
     };
@@ -363,18 +418,24 @@ pub fn Fifo(
         pub fn writeSlice(self: *Self, e: []const Element) void {
             if (direction == .read_only)
                 @compileError("Cannot write to read only Fifo.");
+            if (e.len == 0)
+                return;
 
             if (multi_writer) self.write_lock.lock();
             defer if (multi_writer) self.write_lock.unlock();
 
-            var to_write: []const Element = e;
-            while (to_write.len > 0) {
+            self.writeSliceLocked(e);
+            _ = libt.wake(&self.write_index, 1) catch unreachable;
+        }
+
+        fn writeSliceLocked(self: *Self, slice: []const Element) void {
+            var remaining = slice;
+            while (remaining.len > 0) {
                 const w = self.write_index.load(.acquire);
                 const r = self.read_index.load(.acquire);
-                const len = w -% r;
-                const free_len = capacity - len;
-
+                const free_len = capacity - (w -% r);
                 if (free_len == 0) {
+                    _ = libt.wake(&self.write_index, 1) catch unreachable;
                     if (multi_writer) self.write_lock.unlock();
                     libt.waitFutex(&self.read_index, r, null) catch |err| switch (err) {
                         error.WouldBlock => {},
@@ -384,19 +445,16 @@ pub fn Fifo(
                     continue;
                 }
 
-                const iteration_len = @min(to_write.len, free_len);
+                const n = @min(remaining.len, free_len);
                 const to_end_len = capacity - (w % capacity);
+                const first_part_len = @min(to_end_len, n);
+                const second_part_len = n - first_part_len;
 
-                const first_part_len = @min(to_end_len, iteration_len);
-                const second_part_len = iteration_len - first_part_len;
+                @memcpy(self.buffer[w % capacity ..][0..first_part_len], remaining[0..first_part_len]);
+                @memcpy(self.buffer[0..second_part_len], remaining[first_part_len..][0..second_part_len]);
 
-                @memcpy(self.buffer[w % capacity ..][0..first_part_len], to_write[0..first_part_len]);
-                @memcpy(self.buffer[0..second_part_len], to_write[first_part_len..][0..second_part_len]);
-
-                self.write_index.store(w +% iteration_len, .release);
-                _ = libt.wake(&self.write_index, 1) catch unreachable;
-
-                to_write = to_write[iteration_len..];
+                self.write_index.store(w +% @as(u32, @intCast(n)), .release);
+                remaining = remaining[n..];
             }
         }
 
@@ -448,42 +506,47 @@ pub fn Fifo(
             }
         }
 
-        pub fn readSlice(self: *Self, e: []Element) void {
+        pub fn readSliceShort(self: *Self, e: []Element) usize {
             if (direction == .write_only)
                 @compileError("Cannot read from write only Fifo.");
+            if (e.len == 0)
+                return 0;
 
             if (multi_reader) self.read_lock.lock();
             defer if (multi_reader) self.read_lock.unlock();
 
-            var to_read: []Element = e;
-            while (to_read.len > 0) {
+            while (true) {
                 const w = self.write_index.load(.acquire);
                 const r = self.read_index.load(.acquire);
                 const len = w -% r;
 
-                if (len == 0) {
-                    if (multi_reader) self.read_lock.unlock();
-                    libt.waitFutex(&self.write_index, w, null) catch |err| switch (err) {
-                        error.WouldBlock => {},
-                        else => unreachable,
-                    };
-                    if (multi_reader) self.read_lock.lock();
-                    continue;
+                if (len > 0) {
+                    const n = @min(e.len, len);
+                    const to_end_len = capacity - (r % capacity);
+                    const first_part_len = @min(to_end_len, n);
+                    const second_part_len = n - first_part_len;
+
+                    @memcpy(e[0..first_part_len], self.buffer[r % capacity ..][0..first_part_len]);
+                    @memcpy(e[first_part_len..][0..second_part_len], self.buffer[0..second_part_len]);
+
+                    self.read_index.store(r +% n, .release);
+                    _ = libt.wake(&self.read_index, 1) catch unreachable;
+                    return n;
                 }
 
-                const iteration_len = @min(to_read.len, len);
-                const to_end_len = capacity - (r % capacity);
+                if (multi_reader) self.read_lock.unlock();
+                libt.waitFutex(&self.write_index, w, null) catch |err| switch (err) {
+                    error.WouldBlock => {},
+                    else => unreachable,
+                };
+                if (multi_reader) self.read_lock.lock();
+            }
+        }
 
-                const first_part_len = @min(to_end_len, iteration_len);
-                const second_part_len = iteration_len - first_part_len;
-
-                @memcpy(to_read[0..first_part_len], self.buffer[r % capacity ..][0..first_part_len]);
-                @memcpy(to_read[first_part_len..][0..second_part_len], self.buffer[0..second_part_len]);
-
-                self.read_index.store(r +% iteration_len, .release);
-                _ = libt.wake(&self.read_index, 1) catch unreachable;
-
-                to_read = to_read[iteration_len..];
+        pub fn readSlice(self: *Self, e: []Element) void {
+            var bytes_read: usize = 0;
+            while (bytes_read < e.len) {
+                bytes_read += self.readSliceShort(e[bytes_read..]);
             }
         }
 
@@ -591,33 +654,76 @@ pub fn Fifo(
             };
         };
 
-        fn writeFn(context: *const anyopaque, buffer: []const u8) !usize {
-            const self: *Self = @constCast(@alignCast(@ptrCast(context)));
-            self.writeSlice(buffer);
-            return buffer.len;
-        }
+        pub const Writer = struct {
+            fifo: *Self,
+            interface: Io.Writer,
 
-        pub fn writer(self: *Self) AnyWriter {
+            fn drain(w: *Io.Writer, data: []const []const u8, splat: usize) Io.Writer.Error!usize {
+                const self: *Writer = @fieldParentPtr("interface", w);
+                if (direction == .read_only)
+                    @compileError("Cannot write to read only Fifo.");
+
+                if (multi_writer) self.fifo.write_lock.lock();
+                defer if (multi_writer) self.fifo.write_lock.unlock();
+
+                const buffered = w.buffered();
+                if (buffered.len > 0) {
+                    self.fifo.writeSliceLocked(buffered);
+                    w.end = 0;
+                }
+                var total: usize = 0;
+                for (data[0 .. data.len - 1]) |slice| {
+                    self.fifo.writeSliceLocked(slice);
+                    total += slice.len;
+                }
+                const pattern = data[data.len - 1];
+                for (0..splat) |_| {
+                    self.fifo.writeSliceLocked(pattern);
+                    total += pattern.len;
+                }
+
+                if (buffered.len > 0 or total > 0)
+                    _ = libt.wake(&self.fifo.write_index, 1) catch unreachable;
+                return total;
+            }
+        };
+
+        pub fn writer(self: *Self, buffer: []u8) Writer {
             if (Element != u8)
                 @compileError("Writer only supported for u8 Element type.");
             return .{
-                .context = self,
-                .writeFn = writeFn,
+                .fifo = self,
+                .interface = .{
+                    .vtable = &.{ .drain = Writer.drain },
+                    .buffer = buffer,
+                },
             };
         }
 
-        fn readFn(context: *const anyopaque, buffer: []u8) !usize {
-            const self: *Self = @constCast(@alignCast(@ptrCast(context)));
-            self.readSlice(buffer);
-            return buffer.len;
-        }
+        pub const Reader = struct {
+            fifo: *Self,
+            interface: Io.Reader,
 
-        pub fn reader(self: *Self) AnyReader {
+            fn stream(r: *Io.Reader, w: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
+                const self: *Reader = @fieldParentPtr("interface", r);
+                const dest = limit.slice(try w.writableSliceGreedy(1));
+                const n = self.fifo.readSliceShort(dest);
+                w.advance(n);
+                return n;
+            }
+        };
+
+        pub fn reader(self: *Self, buffer: []u8) Reader {
             if (Element != u8)
                 @compileError("Reader only supported for u8 Element type.");
             return .{
-                .context = self,
-                .readFn = readFn,
+                .fifo = self,
+                .interface = .{
+                    .vtable = &.{ .stream = Reader.stream },
+                    .buffer = buffer,
+                    .seek = 0,
+                    .end = 0,
+                },
             };
         }
     };

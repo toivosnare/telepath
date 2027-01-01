@@ -1,6 +1,5 @@
 const std = @import("std");
 const assert = std.debug.assert;
-const fmt = std.fmt;
 const mem = std.mem;
 const log = std.log.scoped(.@"mm.page_allocator");
 const libt = @import("libt");
@@ -105,10 +104,10 @@ const Node = struct {
 
     pub fn flip(self: *const Self, order: usize) bool {
         const parent_index = self.parentIndex(order);
-        const old_value = mem.readPackedIntNative(u1, bitfield, parent_index);
-        const new_value = old_value ^ 1;
-        mem.writePackedIntNative(u1, bitfield, parent_index, new_value);
-        return new_value == 1;
+        const byte = &bitfield[parent_index / 8];
+        const mask: u8 = @as(u8, 1) << @intCast(parent_index % 8);
+        byte.* ^= mask;
+        return (byte.* & mask) != 0;
     }
 };
 
@@ -139,7 +138,7 @@ pub fn init(
     bitfield = mem.sliceAsBytes(heap[0..metadata_pages])[buckets_bytes..];
     pages = heap[metadata_pages..];
 
-    log.info("Total free memory is {}", .{fmt.fmtIntSizeBin(pages.len * @sizeOf(Page))});
+    log.info("Total free memory is {Bi}", .{pages.len * @sizeOf(Page)});
 
     out_tix_allocations.len = 0;
     out_fdt_allocations.len = 0;

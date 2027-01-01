@@ -28,7 +28,7 @@ pub const Id = enum(usize) {
     interrupt_allocate = 20,
 };
 
-pub const count = @typeInfo(Id).Enum.fields.len;
+pub const count = @typeInfo(Id).@"enum".fields.len;
 
 pub const ProcessAllocateError = error{ InvalidParameter, NoPermission, InvalidType, OutOfMemory };
 pub fn processAllocate(owner_process: Handle) ProcessAllocateError!Handle {
@@ -266,7 +266,7 @@ inline fn syscall0(id: Id) usize {
     return asm volatile ("ecall"
         : [ret] "={a0}" (-> usize),
         : [id] "{a0}" (@intFromEnum(id)),
-        : "memory"
+        : .{ .memory = true }
     );
 }
 
@@ -275,7 +275,7 @@ inline fn syscall1(id: Id, arg1: usize) usize {
         : [ret] "={a0}" (-> usize),
         : [id] "{a0}" (@intFromEnum(id)),
           [arg1] "{a1}" (arg1),
-        : "memory"
+        : .{ .memory = true }
     );
 }
 
@@ -285,7 +285,7 @@ inline fn syscall2(id: Id, arg1: usize, arg2: usize) usize {
         : [id] "{a0}" (@intFromEnum(id)),
           [arg1] "{a1}" (arg1),
           [arg2] "{a2}" (arg2),
-        : "memory"
+        : .{ .memory = true }
     );
 }
 
@@ -296,7 +296,7 @@ inline fn syscall3(id: Id, arg1: usize, arg2: usize, arg3: usize) usize {
           [arg1] "{a1}" (arg1),
           [arg2] "{a2}" (arg2),
           [arg3] "{a3}" (arg3),
-        : "memory"
+        : .{ .memory = true }
     );
 }
 
@@ -308,7 +308,7 @@ inline fn syscall4(id: Id, arg1: usize, arg2: usize, arg3: usize, arg4: usize) u
           [arg2] "{a2}" (arg2),
           [arg3] "{a3}" (arg3),
           [arg4] "{a4}" (arg4),
-        : "memory"
+        : .{ .memory = true }
     );
 }
 
@@ -321,7 +321,7 @@ inline fn syscall5(id: Id, arg1: usize, arg2: usize, arg3: usize, arg4: usize, a
           [arg3] "{a3}" (arg3),
           [arg4] "{a4}" (arg4),
           [arg5] "{a5}" (arg5),
-        : "memory"
+        : .{ .memory = true }
     );
 }
 
@@ -335,7 +335,7 @@ inline fn syscall6(id: Id, arg1: usize, arg2: usize, arg3: usize, arg4: usize, a
           [arg4] "{a4}" (arg4),
           [arg5] "{a5}" (arg5),
           [arg6] "{a6}" (arg6),
-        : "memory"
+        : .{ .memory = true }
     );
 }
 
@@ -350,6 +350,6 @@ inline fn syscall7(id: Id, arg1: usize, arg2: usize, arg3: usize, arg4: usize, a
           [arg5] "{a5}" (arg5),
           [arg6] "{a6}" (arg6),
           [arg7] "{a7}" (arg7),
-        : "memory"
+        : .{ .memory = true }
     );
 }

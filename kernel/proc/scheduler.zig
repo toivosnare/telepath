@@ -27,7 +27,7 @@ const Queue = struct {
 };
 
 var lock: Spinlock = .{};
-var queues: [priority_level_count]Queue = [_]Queue{.{}} ** priority_level_count;
+var queues: [priority_level_count]Queue = @splat(.{});
 
 pub fn startTimer(hart_index: Hart.Index, next_timeout: u64) void {
     const now = riscv.time.read();

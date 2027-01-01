@@ -15,6 +15,7 @@ const Sector = fat.Sector;
 const Client = @import("Client.zig");
 
 pub const os = libt;
+pub const std_options_debug_io: std.Io = .failing;
 pub const std_options: std.Options = .{
     .log_level = .info,
     .logFn = logFn,
@@ -30,7 +31,8 @@ extern var serial: service.SerialDriver;
 extern var root_directory_region: service.Directory;
 extern var block: service.BlockDriver;
 
-const writer = serial.tx.writer();
+var tx_writer = serial.tx.writer(&.{});
+const writer = &tx_writer.interface;
 var clients_head: ?*Client = null;
 var clients_tail: ?*Client = null;
 var clients_len: u32 = 0;
@@ -69,9 +71,10 @@ const MasterBootRecord = extern struct {
 pub fn main() !void {
     try writer.writeAll("Initializing file system.\n");
 
-    var gpa = std.heap.GeneralPurposeAllocator(.{
-        .MutexType = libt.sync.Mutex,
-    }){};
+    var gpa: std.heap.DebugAllocator(.{
+        .thread_safe = false,
+        .safety = false,
+    }) = .init;
     const allocator = gpa.allocator();
 
     const sector_buf = try allocator.alloc(u8, fat.sector_size);
@@ -203,14 +206,16 @@ pub fn removeClient(client: *Client) void {
     clients_len -= 1;
 }
 
-pub fn panic(msg: []const u8, _: ?*std.builtin.StackTrace, _: ?usize) noreturn {
+pub const panic = std.debug.FullPanic(panicFn);
+
+fn panicFn(msg: []const u8, _: ?usize) noreturn {
     log.err("PANIC: {s}", .{msg});
     while (true) {}
 }
 
 pub fn logFn(
     comptime level: std.log.Level,
-    comptime scope: @TypeOf(.EnumLiteral),
+    comptime scope: @EnumLiteral(),
     comptime format: []const u8,
     args: anytype,
 ) void {

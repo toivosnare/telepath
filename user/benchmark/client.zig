@@ -16,10 +16,9 @@ comptime {
 extern var control: interface.Control;
 extern const control_handle: Handle;
 extern var serial: service.SerialDriver;
-const writer = serial.tx.writer();
 
 pub fn main() !void {
-    try writer.writeAll("Benchmark starting.\n");
+    serial.tx.writeSlice("Benchmark starting.\n");
 
     const page_size = std.heap.pageSize();
 
@@ -39,8 +38,9 @@ pub fn main() !void {
 }
 
 fn client(client_index: usize, rpc_buffer: *interface.Data) callconv(.c) noreturn {
-    var bw = std.io.bufferedWriter(writer);
-    const buffered_writer = bw.writer();
+    var buf: [256]u8 = undefined;
+    var tx_writer = serial.tx.writer(&buf);
+    const writer = &tx_writer.interface;
 
     rpc_buffer.init();
 
@@ -80,12 +80,12 @@ fn client(client_index: usize, rpc_buffer: *interface.Data) callconv(.c) noretur
     }
 
     for (0..interface.client_count) |ci| {
-        buffered_writer.print("Client {d}:\n", .{ci}) catch unreachable;
+        writer.print("Client {d}:\n", .{ci}) catch unreachable;
         for (0..interface.sample_count) |si| {
-            buffered_writer.print("{d}\n", .{control.samples[ci][si]}) catch unreachable;
+            writer.print("{d}\n", .{control.samples[ci][si]}) catch unreachable;
         }
     }
-    bw.flush() catch unreachable;
+    writer.flush() catch unreachable;
 
     syscall.exit(0);
 }

@@ -102,7 +102,7 @@ pub inline fn readTime() usize {
 
 /// Orders preceding memory writes before subsequent device MMIO writes.
 pub inline fn ioWriteBarrier() void {
-    asm volatile ("fence w, o" ::: "memory");
+    asm volatile ("fence w, o" ::: .{ .memory = true });
 }
 
 const std = @import("std");

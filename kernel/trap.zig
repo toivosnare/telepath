@@ -1,6 +1,5 @@
 const std = @import("std");
 const log = std.log.scoped(.trap);
-const meta = std.meta;
 const libt = @import("libt");
 const riscv = @import("riscv.zig");
 const mm = @import("mm.zig");
@@ -41,7 +40,7 @@ pub fn onAddressTranslationEnabled(hart_index: Hart.Index) void {
     plic.setTreshold(hart_id, 0);
 }
 
-extern fn handleTrap() align(4) callconv(.Naked) noreturn;
+extern fn handleTrap() align(4) callconv(.naked) noreturn;
 
 export fn handleTrap2(context: ?*Thread.Context, hart_index: proc.Hart.Index) noreturn {
     const scause = riscv.scause.read();
@@ -68,7 +67,7 @@ export fn handleTrap2(context: ?*Thread.Context, hart_index: proc.Hart.Index) no
     handleInterrupt(scause.code.interrupt, current_thread, hart_index);
 }
 
-fn handleInterrupt(code: riscv.scause.InterruptCode, current_thread: ?*Thread, hart_index: proc.Hart.Index) noreturn {
+fn handleInterrupt(code: riscv.scause.Type.InterruptCode, current_thread: ?*Thread, hart_index: proc.Hart.Index) noreturn {
     log.debug("Interrupt code={s} on hart index={d}", .{ @tagName(code), hart_index });
     switch (code) {
         .supervisor_software_interrupt => proc.scheduler.scheduleNext(current_thread, hart_index),
@@ -86,7 +85,7 @@ fn handleTimerInterrupt(current_thread: ?*Thread, hart_index: proc.Hart.Index) n
 }
 
 // Thread lock must be held.
-fn handleException(code: riscv.scause.ExceptionCode, thread: *Thread) noreturn {
+fn handleException(code: riscv.scause.Type.ExceptionCode, thread: *Thread) noreturn {
     const stval = riscv.stval.read();
     log.debug("Exception code={s} stval={x} on hart index={d}", .{ @tagName(code), stval, thread.context.hart_index });
 
@@ -116,7 +115,7 @@ fn handleException(code: riscv.scause.ExceptionCode, thread: *Thread) noreturn {
 fn handleSyscall(current_thread: *Thread) noreturn {
     current_thread.context.pc += 4;
     const syscall_id_int = current_thread.context.a0;
-    const syscall_id = meta.intToEnum(libt.syscall.Id, syscall_id_int) catch {
+    const syscall_id = std.enums.fromInt(libt.syscall.Id, syscall_id_int) orelse {
         log.warn("Invalid syscall ID {d}", .{syscall_id_int});
         current_thread.context.a0 = libt.syscall.packResult(error.InvalidParameter);
         proc.scheduler.scheduleCurrent(current_thread);

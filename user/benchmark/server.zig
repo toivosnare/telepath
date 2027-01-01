@@ -7,6 +7,7 @@ const syscall = libt.syscall;
 const interface = @import("interface.zig");
 
 pub const os = libt;
+pub const std_options_debug_io: std.Io = .failing;
 pub const std_options = libt.std_options;
 
 comptime {
