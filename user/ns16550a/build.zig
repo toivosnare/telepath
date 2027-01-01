@@ -7,6 +7,7 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
 
     const exe = libt.addTelepathExecutable(b, "ns16550a", b.path("main.zig"), target, optimize, &[_]libt.ServiceOptions{
+        .{ .name = "uart", .device = "ns16550a" },
         .{ .name = "client", .service = service.SerialDriver, .mode = .provide },
     });
 

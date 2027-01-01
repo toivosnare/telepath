@@ -27,7 +27,9 @@ const service = @import("service.zig");
 
 pub const ServiceOptions = struct {
     name: []const u8,
-    service: type,
+    service: ?type = null,
+    /// The `compatible` string of the device in the device tree. Maps the registers of the device.
+    device: ?[]const u8 = null,
     mode: enum { provide, consume } = .consume,
 };
 pub fn addTelepathExecutable(
@@ -84,7 +86,8 @@ fn generateLinkerScript(exe: *Step.Compile, options: []const ServiceOptions) Bui
             .writable = true, // TODO: add read-only mode?
             .executable = false,
         };
-        writer.print("{s} 0x{x} FLAGS(0x{x});\n", .{ option.name, service.hash(option.service), @as(u4, @bitCast(flags)) }) catch @panic("OOM");
+        const header_type = service.hash(option.device orelse @typeName(option.service.?));
+        writer.print("{s} 0x{x} FLAGS(0x{x});\n", .{ option.name, header_type, @as(u4, @bitCast(flags)) }) catch @panic("OOM");
     }
     if (options.len > 0)
         writer.print("handles 0x{x} FLAGS(0x4);\n", .{service.handles_header_type}) catch @panic("OOM");
@@ -101,10 +104,10 @@ fn generateLinkerScript(exe: *Step.Compile, options: []const ServiceOptions) Bui
     ) catch @panic("OOM");
     inline for (options) |option| {
         const page_size = 4096;
-        const service_size = mem.alignForward(usize, @sizeOf(option.service), page_size);
+        const size = if (option.service) |s| mem.alignForward(usize, @sizeOf(s), page_size) else page_size;
         writer.print(
             ".{0s} (TYPE = SHT_NOBITS) : ALIGN(0x1000) {{ {0s} = .; . += 0x{1x}; }} :{0s}\n",
-            .{ option.name, service_size },
+            .{ option.name, size },
         ) catch @panic("OOM");
     }
     if (options.len > 0) {

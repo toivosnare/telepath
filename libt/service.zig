@@ -19,9 +19,9 @@ pub const BlockDriver = @import("service/block_driver.zig").BlockDriver;
 pub const Directory = @import("service/directory.zig").Directory;
 pub const File = @import("service/file.zig").File;
 
-pub fn hash(comptime Service: type) u32 {
+pub fn hash(name: []const u8) u32 {
     var result: u32 = undefined;
-    Keccak.hash(@typeName(Service), @ptrCast(&result), .{});
+    Keccak.hash(name, @ptrCast(&result), .{});
     result &= ~(@as(u32, 0b1111) << 28);
     result |= @as(u32, 0b0110) << 28;
     return result;

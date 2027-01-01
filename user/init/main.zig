@@ -24,6 +24,18 @@ const ServiceProvider = struct {
     region: Handle,
 };
 
+const Device = struct {
+    compatible: []const u8,
+    address: usize,
+};
+
+// The devices of the QEMU virt machine that have a driver.
+const devices = [_]Device{
+    .{ .compatible = "ns16550a", .address = 0x10000000 },
+    .{ .compatible = "google,goldfish-rtc", .address = 0x101000 },
+    .{ .compatible = "virtio,mmio", .address = 0x10008000 },
+};
+
 export fn _start() callconv(.naked) noreturn {
     // Save FDT address.
     // asm volatile ("mv t4, a0");
@@ -177,6 +189,9 @@ fn handleServiceSegment(process: Handle, header: elf.Elf64_Phdr, service_map: *S
         const region = try syscall.regionAllocate(process, size, permissions, null);
         try service_map.put(header.p_type, .{ .process = process, .region = region });
         break :blk .{ region, .self };
+    } else if (findDevice(header.p_type)) |device| blk: {
+        const region = try syscall.regionAllocate(process, size, permissions, @ptrFromInt(device.address));
+        break :blk .{ region, .self };
     } else blk: {
         const service_provider = service_map.get(header.p_type) orelse return error.ServiceMissing;
         const provider_handle = try syscall.processShare(.self, service_provider.process, process, .{});
@@ -186,4 +201,12 @@ fn handleServiceSegment(process: Handle, header: elf.Elf64_Phdr, service_map: *S
 
     _ = try syscall.regionMap(process, region, @ptrFromInt(start_address));
     return provider_handle;
+}
+
+fn findDevice(header_type: u32) ?Device {
+    for (devices) |device| {
+        if (service.hash(device.compatible) == header_type)
+            return device;
+    }
+    return null;
 }

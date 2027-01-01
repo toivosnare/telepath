@@ -1,7 +1,6 @@
 const std = @import("std");
 const datetime = @import("datetime").datetime;
 const libt = @import("libt");
-const syscall = libt.syscall;
 const service = libt.service;
 const Channel = service.Channel;
 const RtcDriver = service.RtcDriver;
@@ -12,6 +11,7 @@ comptime {
     _ = libt;
 }
 
+extern var rtc: GoldfishRtc;
 extern var serial: service.SerialDriver;
 extern var client: Client;
 
@@ -41,10 +41,8 @@ pub fn main() !void {
     const writer = serial.tx.writer();
     try writer.writeAll("Initializing goldfish-rtc driver.\n");
 
-    const physical_address = 0x101000;
     // const interrupt_source = 0x0b;
-    const region = syscall.regionAllocate(.self, 1, .{ .read = true, .write = true }, @ptrFromInt(physical_address)) catch unreachable;
-    const goldfish: *volatile GoldfishRtc = @ptrCast(syscall.regionMap(.self, region, null) catch unreachable);
+    const goldfish: *volatile GoldfishRtc = &rtc;
 
     while (true) {
         const request = client.request.read();

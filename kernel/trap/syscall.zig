@@ -71,6 +71,10 @@ pub fn regionAllocate(thread: *Thread) RegionAllocateError!usize {
     const physical_address = thread.context.a4;
     const calling_process = thread.process;
 
+    // Init gives the device memory to the drivers.
+    if (physical_address != 0 and calling_process != &proc.process_table[0].process)
+        return error.NoPermission;
+
     const owner_process = try getProcess(calling_process, owner_process_handle);
     defer owner_process.unref(thread);
     return usizeFromHandle(try owner_process.allocateRegion(size, permissions, physical_address));

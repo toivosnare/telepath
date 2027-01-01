@@ -12,6 +12,7 @@ pub fn build(b: *std.Build) void {
     });
 
     const exe = libt.addTelepathExecutable(b, "goldfish-rtc", b.path("main.zig"), target, optimize, &[_]libt.ServiceOptions{
+        .{ .name = "rtc", .device = "google,goldfish-rtc" },
         .{ .name = "serial", .service = service.SerialDriver },
         .{ .name = "client", .service = service.RtcDriver, .mode = .provide },
     });

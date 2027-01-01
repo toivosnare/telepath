@@ -12,6 +12,7 @@ comptime {
     _ = libt;
 }
 
+extern var uart: Ns16550A;
 extern var client: service.SerialDriver;
 
 const Ns16550A = packed struct {
@@ -158,10 +159,8 @@ const Ns16550A = packed struct {
 };
 
 pub fn main() usize {
-    const physical_address = 0x10000000;
     const interrupt_source = 0x0a;
-    const region = syscall.regionAllocate(.self, 1, .{ .read = true, .write = true }, @ptrFromInt(physical_address)) catch unreachable;
-    const ns16550a: *volatile Ns16550A = @ptrCast(syscall.regionMap(.self, region, null) catch unreachable);
+    const ns16550a: *volatile Ns16550A = &uart;
     ns16550a.init();
 
     const tx_channel = &client.tx;

@@ -7,6 +7,7 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
 
     const exe = libt.addTelepathExecutable(b, "virtio-blk", b.path("main.zig"), target, optimize, &[_]libt.ServiceOptions{
+        .{ .name = "disk", .device = "virtio,mmio" },
         .{ .name = "serial", .service = service.SerialDriver },
         .{ .name = "client", .service = service.BlockDriver, .mode = .provide },
     });

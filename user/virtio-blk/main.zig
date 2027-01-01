@@ -1,7 +1,5 @@
 const std = @import("std");
 const assert = std.debug.assert;
-const math = std.math;
-const heap = std.heap;
 const libt = @import("libt");
 const syscall = libt.syscall;
 const service = libt.service;
@@ -16,6 +14,7 @@ comptime {
     _ = libt;
 }
 
+extern var disk: virtio.MmioRegisters;
 extern var serial: service.SerialDriver;
 extern var client: Client;
 
@@ -118,10 +117,7 @@ pub fn main() !usize {
     const writer = serial.tx.writer();
     try writer.writeAll("Initializing virtio-blk driver.\n");
 
-    const physical_address = 0x10008000;
-    const region_size = math.divCeil(usize, @sizeOf(virtio.MmioRegisters) + @sizeOf(Config), heap.pageSize()) catch unreachable;
-    const region = syscall.regionAllocate(.self, region_size, .{ .read = true, .write = true }, @ptrFromInt(physical_address)) catch unreachable;
-    const regs: *volatile virtio.MmioRegisters = @ptrCast(syscall.regionMap(.self, region, null) catch unreachable);
+    const regs: *volatile virtio.MmioRegisters = &disk;
 
     if (regs.magic_value != virtio.MmioRegisters.magic) {
         try writer.writeAll("Invalid magic value.\n");
