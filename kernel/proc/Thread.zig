@@ -313,6 +313,8 @@ fn waitThread(self: *Thread, wait_node: *WaitNode, thread_handle: Handle) !?usiz
 
         const thread_capability = try Capability.get(thread_handle, self.process);
         const thread = try thread_capability.thread();
+        if (!thread_capability.permissions.wait)
+            return error.NoPermission;
         thread.ref();
         break :blk thread;
     };

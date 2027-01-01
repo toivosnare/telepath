@@ -154,13 +154,14 @@ fn handleLoadSegment(process: Handle, header: elf.Elf64_Phdr, elf_bytes: []const
         .execute = header.p_flags & elf.PF_X != 0,
     };
 
-    const region = try syscall.regionAllocate(process, size, permissions, null);
-    _ = try syscall.regionMap(process, region, @ptrFromInt(start_address));
-
+    const region = try syscall.regionAllocate(.self, size, .{ .read = true, .write = true, .execute = permissions.execute }, null);
     const source = elf_bytes.ptr + header.p_offset;
     const offset = header.p_vaddr % page_size;
+    try syscall.regionWrite(.self, region, source, offset, header.p_filesz);
 
-    try syscall.regionWrite(process, region, source, offset, header.p_filesz);
+    const shared_region = try syscall.regionShare(.self, region, process, permissions);
+    try syscall.regionFree(.self, region);
+    _ = try syscall.regionMap(process, shared_region, @ptrFromInt(start_address));
 }
 
 fn handleServiceSegment(process: Handle, header: elf.Elf64_Phdr, service_map: *ServiceMap, args: *std.BoundedArray(Handle, 3)) !void {

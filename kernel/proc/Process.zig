@@ -518,23 +518,25 @@ pub fn unmapRegion(self: *Process, virtual_address: UserVirtualAddress) !Handle 
 }
 
 pub fn readRegion(self: *Process, target_region_handle: Handle, current_process: *Process, to: UserVirtualAddress, offset: usize, length: usize) !void {
-    const target_region = try self.refRegion(target_region_handle);
+    const target_region = try self.refRegion(target_region_handle, .load);
     defer target_region.unref();
     try current_process.copyToUser(to, try target_region.slice(offset, length));
 }
 
 pub fn writeRegion(self: *Process, target_region_handle: Handle, current_process: *Process, from: UserVirtualAddress, offset: usize, length: usize) !void {
-    const target_region = try self.refRegion(target_region_handle);
+    const target_region = try self.refRegion(target_region_handle, .store);
     defer target_region.unref();
     try current_process.copyFromUser(try target_region.slice(offset, length), from);
 }
 
-fn refRegion(self: *Process, region_handle: Handle) !*Region {
+fn refRegion(self: *Process, region_handle: Handle, kind: AccessKind) !*Region {
     self.lock.lock();
     defer self.lock.unlock();
 
     const region_capability = try Capability.get(region_handle, self);
     const region = try region_capability.region();
+    if (!region_capability.allows(kind))
+        return error.NoPermission;
     region.ref();
     return region;
 }
@@ -709,6 +711,8 @@ pub fn killThread(self: *Process, target_thread_handle: Handle, current_thread: 
 
         const target_thread_capability = try Capability.get(target_thread_handle, self);
         const thread = try target_thread_capability.thread();
+        if (!target_thread_capability.permissions.kill)
+            return error.NoPermission;
         thread.ref();
         break :blk thread;
     };
@@ -792,12 +796,7 @@ fn findRegion(self: *Process, address: VirtualAddress, kind: AccessKind) ?*Capab
     var region_cap: ?*Capability = self.mapped_region_caps_head;
     while (region_cap) |rc| : (region_cap = rc.next) {
         _ = rc.contains(address) catch continue;
-        const allowed = switch (kind) {
-            .load => rc.permissions.read,
-            .store => rc.permissions.write,
-            .execute => rc.permissions.execute,
-        };
-        if (allowed)
+        if (rc.allows(kind))
             return rc;
         log.warn("Process id={d} has no {s} permission for address 0x{x}", .{ self.id, @tagName(kind), address });
         return null;

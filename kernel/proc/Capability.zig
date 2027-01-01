@@ -132,6 +132,14 @@ pub fn get(handle: Handle, owner: *Process) !*Capability {
     return cap;
 }
 
+pub fn allows(self: Capability, kind: Process.AccessKind) bool {
+    return switch (kind) {
+        .load => self.permissions.read,
+        .store => self.permissions.write,
+        .execute => self.permissions.execute,
+    };
+}
+
 pub fn process(self: Capability, owner: *Process) !*Process {
     return switch (self.object) {
         .process => |p| p,
