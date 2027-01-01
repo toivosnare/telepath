@@ -3,7 +3,6 @@ const math = std.math;
 const mem = std.mem;
 const heap = std.heap;
 const Allocator = mem.Allocator;
-const assert = std.debug.assert;
 const libt = @import("root.zig");
 const syscall = libt.syscall;
 
@@ -22,7 +21,6 @@ const PageAllocator = struct {
 
     fn alloc(_: *anyopaque, n: usize, alignment: mem.Alignment, _: usize) ?[*]u8 {
         const page_size = heap.pageSize();
-        assert(alignment.compare(.gte, .fromByteUnits(page_size)));
 
         const page_count = math.divCeil(usize, n, page_size) catch unreachable;
         const region = syscall.regionAllocate(.self, page_count, .{ .read = true, .write = true }, null) catch return null;
