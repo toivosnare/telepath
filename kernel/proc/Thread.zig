@@ -233,6 +233,7 @@ fn finish(self: *Thread, exit_code: usize) void {
         scheduler.enqueue(owner);
         owner.lock.unlock();
         scheduler.wakeHarts(1);
+        self.unref();
 
         self.waiters_lock.lock();
     }
@@ -325,16 +326,18 @@ fn waitThread(self: *Thread, wait_node: *WaitNode, thread_handle: Handle) !?usiz
         thread.ref();
         break :blk thread;
     };
-    defer thread.unref();
-
     log.debug("Thread id={d} is waiting on Thread id={d}", .{ self.id, thread.id });
     thread.waiters_lock.lock();
-    defer thread.waiters_lock.unlock();
-    if (thread.state == .exited)
-        return thread.exit_code;
+    if (thread.state == .exited) {
+        const exit_code = thread.exit_code;
+        thread.waiters_lock.unlock();
+        thread.unref();
+        return exit_code;
+    }
 
     wait_node.payload = .{ .thread = .{ .thread = thread, .next = thread.waiters_head } };
     thread.waiters_head = wait_node;
+    thread.waiters_lock.unlock();
     return null;
 }
 
@@ -358,22 +361,25 @@ pub fn waitComplete(self: *Thread, wait_node: *WaitNode, result: usize) void {
 fn waitThreadRemove(wait_node: *WaitNode) void {
     const waitee = wait_node.payload.thread.thread;
     waitee.waiters_lock.lock();
-    defer waitee.waiters_lock.unlock();
 
     var prev: ?*WaitNode = null;
     var curr: ?*WaitNode = waitee.waiters_head;
-    while (curr) |c| {
-        if (c == wait_node)
-            break;
+    const found = while (curr) |c| {
+        if (c == wait_node) {
+            if (prev) |p| {
+                p.payload.thread.next = wait_node.payload.thread.next;
+            } else {
+                waitee.waiters_head = wait_node.payload.thread.next;
+            }
+            break true;
+        }
         prev = c;
         curr = c.payload.thread.next;
-    } else return;
+    } else false;
 
-    if (prev) |p| {
-        p.payload.thread.next = wait_node.payload.thread.next;
-    } else {
-        waitee.waiters_head = wait_node.payload.thread.next;
-    }
+    waitee.waiters_lock.unlock();
+    if (found)
+        waitee.unref();
 }
 
 pub fn waitRemove(self: *Thread) void {
@@ -387,6 +393,7 @@ pub fn waitRemove(self: *Thread) void {
             .thread => waitThreadRemove(wait_node),
             .interrupt => proc.interrupt.remove(wait_node),
         }
+        wait_node.payload = .{ .none = {} };
     }
 }
 
