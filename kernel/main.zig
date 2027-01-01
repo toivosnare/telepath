@@ -253,19 +253,19 @@ export fn main(hart_index: Hart.Index) noreturn {
         for (proc.harts[1..], 1..) |*secondary_hart, i|
             sbi.hsm.hartStart(secondary_hart.id, @intFromPtr(&secondaryHartEntry), i) catch @panic("hartStart");
 
-        while (harts_ready.load(.monotonic) < proc.harts.len - 1) {}
+        while (harts_ready.load(.acquire) < proc.harts.len - 1) {}
 
         const trampoline_page: ConstPageFramePtr = @ptrCast(&trampoline);
         const init_process = &proc.process_table[0].process;
         init_process.page_table.unmap(trampoline_page);
 
         log.info("All harts ready", .{});
-        _ = harts_ready.fetchAdd(1, .monotonic);
+        _ = harts_ready.fetchAdd(1, .release);
     } else {
         trap.onAddressTranslationEnabled(hart_index);
         log.info("Secondary hart index={d} id={d} ready", .{ hart_index, proc.harts[hart_index].id });
-        _ = harts_ready.fetchAdd(1, .monotonic);
-        while (harts_ready.load(.monotonic) < proc.harts.len) {}
+        _ = harts_ready.fetchAdd(1, .release);
+        while (harts_ready.load(.acquire) < proc.harts.len) {}
     }
     proc.scheduler.startTimer(hart_index, std.math.maxInt(u64));
     proc.scheduler.scheduleNext(null, hart_index);
