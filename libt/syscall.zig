@@ -183,6 +183,7 @@ pub const WaitEvent = extern struct {
         futex,
         thread,
         interrupt,
+        _,
     };
 };
 

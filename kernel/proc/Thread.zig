@@ -264,18 +264,21 @@ pub fn synchronize(self: *Thread, signals: []libt.syscall.WakeSignal, events: []
 
         var event: libt.syscall.WaitEvent = undefined;
         try self.process.copyFromUser(mem.asBytes(&event), @intFromPtr(user_event));
-        const result_or_error = if (event.tag == .futex) blk: {
-            const virtual_address = @intFromPtr(event.payload.futex.address);
-            const expected_value = event.payload.futex.expected_value;
-            break :blk proc.Futex.wait(self, node, virtual_address, expected_value);
-        } else if (event.tag == .thread) blk: {
-            const thread_handle = event.payload.thread;
-            break :blk self.waitThread(node, thread_handle);
-        } else if (event.tag == .interrupt) blk: {
-            const interrupt_handle = event.payload.interrupt;
-            break :blk self.waitInterrupt(node, interrupt_handle);
-        } else blk: {
-            break :blk error.InvalidParameter;
+        const result_or_error = switch (event.tag) {
+            .futex => blk: {
+                const virtual_address = @intFromPtr(event.payload.futex.address);
+                const expected_value = event.payload.futex.expected_value;
+                break :blk proc.Futex.wait(self, node, virtual_address, expected_value);
+            },
+            .thread => blk: {
+                const thread_handle = event.payload.thread;
+                break :blk self.waitThread(node, thread_handle);
+            },
+            .interrupt => blk: {
+                const interrupt_handle = event.payload.interrupt;
+                break :blk self.waitInterrupt(node, interrupt_handle);
+            },
+            else => error.InvalidParameter,
         };
         if (result_or_error) |res| {
             if (res) |r| {
