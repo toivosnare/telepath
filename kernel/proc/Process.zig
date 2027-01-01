@@ -729,6 +729,10 @@ pub fn handlePageFault(self: *Process, faulting_address: VirtualAddress, kind: A
     const corresponding_address = region_cap.contains(faulting_address) catch unreachable;
     const virtual: ConstPagePtr = @ptrFromInt(mem.alignBackward(UserVirtualAddress, faulting_address, @sizeOf(Page)));
     const physical: ConstPageFramePtr = @ptrFromInt(mem.alignBackward(PhysicalAddress, corresponding_address, @sizeOf(Page)));
+
+    if (region_cap.permissions.execute)
+        sbi.rfence.remoteFenceI(.all) catch @panic("remote instruction cache flush failed");
+
     self.page_table.map(virtual, physical, .{
         .valid = true,
         .readable = region_cap.permissions.read,
