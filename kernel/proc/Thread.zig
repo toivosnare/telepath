@@ -38,7 +38,12 @@ wait_events: []libt.syscall.WaitEvent,
 wait_timeout_next: ?*Thread,
 wait_timeout_time: u64,
 /// Interrupt that has been received but not yet acknowledged.
-unacked_interrupt: ?u32,
+unacked_interrupt: ?UnackedInterrupt,
+
+pub const UnackedInterrupt = struct {
+    source: u32,
+    hart_index: proc.Hart.Index,
+};
 
 const max_wait_nodes = 16;
 
@@ -202,8 +207,10 @@ pub fn checkAlive(self: *Thread) bool {
 }
 
 fn finish(self: *Thread, exit_code: usize) void {
-    if (self.unacked_interrupt) |source|
-        proc.interrupt.complete(self, source);
+    if (self.unacked_interrupt) |unacked| {
+        proc.interrupt.complete(self, unacked.source, unacked.hart_index);
+        self.unacked_interrupt = null;
+    }
 
     self.waiters_lock.lock();
     self.exit_code = exit_code;
@@ -412,9 +419,11 @@ fn waitNodes(self: *Thread) []WaitNode {
 
 pub fn ack(self: *Thread, interrupt_handle: Handle) !void {
     const source = try self.process.interruptSource(interrupt_handle);
-    if (self.unacked_interrupt == source)
-        self.unacked_interrupt = null;
-    proc.interrupt.complete(self, source);
+    const unacked = self.unacked_interrupt orelse return error.InvalidParameter;
+    if (unacked.source != source)
+        return error.InvalidParameter;
+    self.unacked_interrupt = null;
+    proc.interrupt.complete(self, unacked.source, unacked.hart_index);
 }
 
 pub fn handlePageFault(self: *Thread, faulting_address: VirtualAddress, kind: Process.AccessKind) noreturn {

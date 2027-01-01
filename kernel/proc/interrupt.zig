@@ -83,7 +83,7 @@ pub fn check(thread: ?*Thread, idle_hart_index: Hart.Index) noreturn {
 
             log.debug("Thread id={d} received interrupt source=0x{x}", .{ owner.id, source });
             unlink(bucket, c);
-            owner.unacked_interrupt = source;
+            owner.unacked_interrupt = .{ .source = source, .hart_index = hart_index };
             bucket.lock.unlock();
 
             owner.waitComplete(c, 0);
@@ -98,9 +98,8 @@ pub fn check(thread: ?*Thread, idle_hart_index: Hart.Index) noreturn {
     }
 }
 
-pub fn complete(thread: *Thread, source: u32) void {
-    log.debug("Thread id={d} completed interrupt source=0x{x}", .{ thread.id, source });
-    const hart_index = thread.context.hart_index;
+pub fn complete(thread: *Thread, source: u32, hart_index: Hart.Index) void {
+    log.debug("Thread id={d} completed interrupt source=0x{x} on hart index={d}", .{ thread.id, source, hart_index });
     const hart_id = proc.harts[hart_index].id;
     trap.plic.complete(hart_id, source);
 }
