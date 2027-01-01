@@ -17,7 +17,7 @@ pub const Mutex = extern struct {
     }
 
     pub fn tryLock(self: *Mutex) bool {
-        return self.state.cmpxchgWeak(unlocked, locked, .acquire, .monotonic) == null;
+        return self.state.cmpxchgStrong(unlocked, locked, .acquire, .monotonic) == null;
     }
 
     fn lockSlow(self: *Mutex) void {
@@ -52,12 +52,7 @@ pub const Condvar = extern struct {
     }
 
     pub fn notify(self: *Condvar, count: enum { one, all }) void {
-        while (true) {
-            const old_state = self.state.load(.monotonic);
-            const new_state = old_state + 1;
-            if (self.state.cmpxchgWeak(old_state, new_state, .monotonic, .monotonic) == null)
-                break;
-        }
+        _ = self.state.fetchAdd(1, .release);
 
         const count_int: usize = if (count == .one) 1 else math.maxInt(usize);
         _ = libt.wake(&self.state, count_int) catch unreachable;
@@ -77,7 +72,7 @@ pub const Spinlock = extern struct {
     }
 
     pub fn tryLock(self: *Spinlock) bool {
-        return self.state.cmpxchgWeak(unlocked, locked, .acquire, .monotonic) == null;
+        return self.state.cmpxchgStrong(unlocked, locked, .acquire, .monotonic) == null;
     }
 
     pub fn unlock(self: *Spinlock) void {
