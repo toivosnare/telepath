@@ -25,6 +25,7 @@ pub const Id = enum(usize) {
     exit = 17,
     synchronize = 18,
     ack = 19,
+    interrupt_allocate = 20,
 };
 
 pub const count = @typeInfo(Id).Enum.fields.len;
@@ -132,9 +133,14 @@ pub fn synchronize(signals: ?[]const WakeSignal, events: ?[]WaitEvent, timeout_u
     return unpackResult(SynchronizeError!usize, syscall5(.synchronize, signals_len, signals_ptr, events_len, events_ptr, timeout_us));
 }
 
-pub const AckError = error{InvalidParameter};
-pub fn ack(source: u32) AckError!void {
-    return unpackResult(AckError!void, syscall1(.ack, source));
+pub const AckError = error{ InvalidParameter, NoPermission, InvalidType };
+pub fn ack(interrupt: Handle) AckError!void {
+    return unpackResult(AckError!void, syscall1(.ack, @intFromEnum(interrupt)));
+}
+
+pub const InterruptAllocateError = error{ InvalidParameter, NoPermission, InvalidType, OutOfMemory };
+pub fn interruptAllocate(owner_process: Handle, source: u32) InterruptAllocateError!Handle {
+    return unpackResult(InterruptAllocateError!Handle, syscall2(.interrupt_allocate, @intFromEnum(owner_process), source));
 }
 
 pub const ProcessPermissions = packed struct(u64) {
@@ -164,7 +170,7 @@ pub const WaitEvent = extern struct {
     payload: extern union {
         futex: Futex,
         thread: Handle,
-        interrupt: u32,
+        interrupt: Handle,
     },
     result: usize = undefined,
     tag: Tag,
@@ -200,6 +206,7 @@ pub const Error = ProcessAllocateError
     || ThreadKillError
     || SynchronizeError
     || AckError
+    || InterruptAllocateError
     || error{ Crashed, InvalidParameter };
 // zig fmt: on
 

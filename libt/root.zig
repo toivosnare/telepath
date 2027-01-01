@@ -52,14 +52,15 @@ pub fn waitThread(thread_handle: Handle, timeout_us: ?usize) WaitThreadError!usi
     return syscall.unpackResult(WaitThreadError!usize, event.result);
 }
 
-pub fn waitInterrupt(source: u32, timeout_us: ?usize) syscall.SynchronizeError!void {
+pub const WaitInterruptError = syscall.SynchronizeError || error{InvalidType};
+pub fn waitInterrupt(interrupt_handle: Handle, timeout_us: ?usize) WaitInterruptError!void {
     var event: syscall.WaitEvent = .{
         .tag = .interrupt,
-        .payload = .{ .interrupt = source },
+        .payload = .{ .interrupt = interrupt_handle },
     };
     const index = try syscall.synchronize(null, (&event)[0..1], if (timeout_us) |t| t else math.maxInt(usize));
     assert(index == 0);
-    return syscall.unpackResult(syscall.SynchronizeError!void, event.result);
+    return syscall.unpackResult(WaitInterruptError!void, event.result);
 }
 
 pub fn sleep(timeout_us: ?usize) syscall.SynchronizeError!void {

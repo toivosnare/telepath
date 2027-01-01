@@ -278,9 +278,25 @@ pub fn synchronize(thread: *Thread) SynchronizeError!usize {
 pub const AckError = syscall.AckError;
 pub fn ack(thread: *Thread) AckError!usize {
     log.debug("ack", .{});
-    const source = math.cast(u32, thread.context.a1) orelse return error.InvalidParameter;
-    try thread.ack(source);
+    const interrupt_handle = handleFromUsize(thread.context.a1);
+    try thread.ack(interrupt_handle);
     return 0;
+}
+
+pub const InterruptAllocateError = syscall.InterruptAllocateError;
+pub fn interruptAllocate(thread: *Thread) InterruptAllocateError!usize {
+    log.debug("interruptAllocate", .{});
+    const owner_process_handle = handleFromUsize(thread.context.a1);
+    const source = math.cast(u32, thread.context.a2) orelse return error.InvalidParameter;
+    const calling_process = thread.process;
+
+    // Init gives the interrupts to the drivers.
+    if (calling_process != &proc.process_table[0].process)
+        return error.NoPermission;
+
+    const owner_process = try getProcess(calling_process, owner_process_handle);
+    defer owner_process.unref(thread);
+    return usizeFromHandle(try owner_process.allocateInterrupt(source));
 }
 
 /// The elements must be accessed with Process.copyFromUser and Process.copyToUser.

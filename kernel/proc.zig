@@ -74,6 +74,7 @@ pub fn init() !*Process {
     init_process.unmapped_region_caps_head = null;
     init_process.mapped_region_caps_head = null;
     init_process.thread_caps_head = null;
+    init_process.interrupt_caps_head = null;
 
     // Prepare one thread table slot for init.
     thread_free_list_head = &thread_table[0];
@@ -110,6 +111,7 @@ pub fn onAddressTranslationEnabled() void {
     }
     assert(init_process.process_caps_head == null);
     assert(init_process.unmapped_region_caps_head == null);
+    assert(init_process.interrupt_caps_head == null);
 
     init_process.mapped_region_caps_head = mm.kernelVirtualFromPhysical(init_process.mapped_region_caps_head.?);
     var region_cap: *Capability = init_process.mapped_region_caps_head.?;
@@ -161,6 +163,7 @@ pub fn allocateProcess() !*Process {
         process.unmapped_region_caps_head = null;
         process.mapped_region_caps_head = null;
         process.thread_caps_head = null;
+        process.interrupt_caps_head = null;
 
         // Copy logical mapping from init process.
         const init_process = &process_table[0].process;
@@ -221,6 +224,7 @@ pub fn freeProcess(process: *Process) void {
     process.unmapped_region_caps_head = null;
     process.mapped_region_caps_head = null;
     process.thread_caps_head = null;
+    process.interrupt_caps_head = null;
 
     const slot: *ProcessTableSlot = @ptrCast(process);
     process_free_list_lock.lock();

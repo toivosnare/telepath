@@ -17,6 +17,7 @@ const Page = mm.Page;
 const ConstPagePtr = mm.ConstPagePtr;
 const ConstPageFramePtr = mm.ConstPageFramePtr;
 const PageTable = mm.PageTable;
+const trap = @import("../trap.zig");
 const proc = @import("../proc.zig");
 const scheduler = proc.scheduler;
 const Thread = proc.Thread;
@@ -31,6 +32,7 @@ process_caps_head: ?*Capability,
 unmapped_region_caps_head: ?*Capability,
 mapped_region_caps_head: ?*Capability,
 thread_caps_head: ?*Capability,
+interrupt_caps_head: ?*Capability,
 
 pub const Id = usize;
 
@@ -49,6 +51,7 @@ pub fn unref(self: *Process, current_thread: ?*Thread) void {
         self.unmapped_region_caps_head,
         self.mapped_region_caps_head,
         self.thread_caps_head,
+        self.interrupt_caps_head,
     }) |head| {
         var curr = head;
         while (curr) |capability| {
@@ -56,6 +59,7 @@ pub fn unref(self: *Process, current_thread: ?*Thread) void {
                 .process => |process| process.unref(current_thread),
                 .region => |region| region.unref(),
                 .thread => |thread| thread.unrefHandle(current_thread),
+                .interrupt => {},
                 .none, .self => unreachable,
             }
             curr = capability.next;
@@ -805,4 +809,32 @@ fn findRegion(self: *Process, address: VirtualAddress, kind: AccessKind) ?*Capab
     }
     log.warn("Process id={d} tried to access unmapped address 0x{x}", .{ self.id, address });
     return null;
+}
+
+pub fn allocateInterrupt(self: *Process, source: u32) !Handle {
+    if (!trap.Plic.isValidSource(source))
+        return error.InvalidParameter;
+
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    const capability = try Capability.allocate();
+    capability.owner = self;
+    capability.permissions = .{};
+    capability.object = .{ .interrupt = source };
+    capability.start_address = null;
+
+    // Prepend to interrupt capability list.
+    capability.next = self.interrupt_caps_head;
+    self.interrupt_caps_head = capability;
+
+    return capability.toHandle();
+}
+
+pub fn interruptSource(self: *Process, interrupt_handle: Handle) !u32 {
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    const capability = try Capability.get(interrupt_handle, self);
+    return capability.interrupt();
 }

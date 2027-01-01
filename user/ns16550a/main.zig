@@ -13,6 +13,7 @@ comptime {
 }
 
 extern var uart: Ns16550A;
+extern const uart_handle: libt.Handle;
 extern var client: service.SerialDriver;
 
 const Ns16550A = packed struct {
@@ -159,7 +160,6 @@ const Ns16550A = packed struct {
 };
 
 pub fn main() usize {
-    const interrupt_source = 0x0a;
     const ns16550a: *volatile Ns16550A = &uart;
     ns16550a.init();
 
@@ -175,7 +175,7 @@ pub fn main() usize {
     };
     var events: [2]syscall.WaitEvent = .{
         .{ .tag = .futex, .payload = .{ .futex = .{ .address = &tx_channel.write_index, .expected_value = undefined } } },
-        .{ .tag = .interrupt, .payload = .{ .interrupt = interrupt_source } },
+        .{ .tag = .interrupt, .payload = .{ .interrupt = uart_handle } },
     };
     outer: while (true) {
         const tx_w = tx_channel.write_index.load(.acquire);
@@ -205,7 +205,7 @@ pub fn main() usize {
                 assert(index == interrupt_index);
                 assert(syscall.unpackResult(syscall.SynchronizeError!usize, events[interrupt_index].result) catch 1 == 0);
 
-                syscall.ack(interrupt_source) catch unreachable;
+                syscall.ack(uart_handle) catch unreachable;
 
                 var rx_w = rx_channel.write_index.load(.acquire);
                 const rx_r = rx_channel.read_index.load(.acquire);

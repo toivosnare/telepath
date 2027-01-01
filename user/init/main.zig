@@ -27,13 +27,14 @@ const ServiceProvider = struct {
 const Device = struct {
     compatible: []const u8,
     address: usize,
+    interrupt: u32,
 };
 
 // The devices of the QEMU virt machine that have a driver.
 const devices = [_]Device{
-    .{ .compatible = "ns16550a", .address = 0x10000000 },
-    .{ .compatible = "google,goldfish-rtc", .address = 0x101000 },
-    .{ .compatible = "virtio,mmio", .address = 0x10008000 },
+    .{ .compatible = "ns16550a", .address = 0x10000000, .interrupt = 0x0a },
+    .{ .compatible = "google,goldfish-rtc", .address = 0x101000, .interrupt = 0x0b },
+    .{ .compatible = "virtio,mmio", .address = 0x10008000, .interrupt = 0x08 },
 };
 
 export fn _start() callconv(.naked) noreturn {
@@ -174,7 +175,7 @@ fn handleLoadSegment(process: Handle, header: elf.Elf64_Phdr, source: []const u8
     _ = try syscall.regionMap(process, shared_region, @ptrFromInt(start_address));
 }
 
-/// Returns the handle that the process has to the service provider.
+/// Returns the handle that the process has to the service provider or to the interrupt of the device.
 fn handleServiceSegment(process: Handle, header: elf.Elf64_Phdr, service_map: *ServiceMap) !Handle {
     const start_address = mem.alignBackward(usize, header.p_vaddr, page_size);
     const end_address = mem.alignForward(usize, header.p_vaddr + header.p_memsz, page_size);
@@ -185,13 +186,13 @@ fn handleServiceSegment(process: Handle, header: elf.Elf64_Phdr, service_map: *S
         .execute = header.p_flags & elf.PF_X != 0,
     };
 
-    const region, const provider_handle: Handle = if (header.p_flags & service.Flags.mask_p != 0) blk: {
+    const region, const handle: Handle = if (header.p_flags & service.Flags.mask_p != 0) blk: {
         const region = try syscall.regionAllocate(process, size, permissions, null);
         try service_map.put(header.p_type, .{ .process = process, .region = region });
         break :blk .{ region, .self };
     } else if (findDevice(header.p_type)) |device| blk: {
         const region = try syscall.regionAllocate(process, size, permissions, @ptrFromInt(device.address));
-        break :blk .{ region, .self };
+        break :blk .{ region, try syscall.interruptAllocate(process, device.interrupt) };
     } else blk: {
         const service_provider = service_map.get(header.p_type) orelse return error.ServiceMissing;
         const provider_handle = try syscall.processShare(.self, service_provider.process, process, .{});
@@ -200,7 +201,7 @@ fn handleServiceSegment(process: Handle, header: elf.Elf64_Phdr, service_map: *S
     };
 
     _ = try syscall.regionMap(process, region, @ptrFromInt(start_address));
-    return provider_handle;
+    return handle;
 }
 
 fn findDevice(header_type: u32) ?Device {

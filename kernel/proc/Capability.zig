@@ -25,6 +25,7 @@ const Object = union(Tag) {
     process: *Process,
     region: *Region,
     thread: *Thread,
+    interrupt: u32,
     self: void,
 };
 
@@ -51,6 +52,7 @@ pub const Tag = enum {
     process,
     region,
     thread,
+    interrupt,
     self,
 };
 
@@ -158,6 +160,13 @@ pub fn region(self: Capability) !*Region {
 pub fn thread(self: Capability) !*Thread {
     return switch (self.object) {
         .thread => |t| t,
+        else => error.InvalidType,
+    };
+}
+
+pub fn interrupt(self: Capability) !u32 {
+    return switch (self.object) {
+        .interrupt => |source| source,
         else => error.InvalidType,
     };
 }

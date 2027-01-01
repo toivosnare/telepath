@@ -264,8 +264,8 @@ pub fn synchronize(self: *Thread, signals: []libt.syscall.WakeSignal, events: []
             const thread_handle = event.payload.thread;
             break :blk self.waitThread(node, thread_handle);
         } else if (event.tag == .interrupt) blk: {
-            const source = event.payload.interrupt;
-            break :blk self.waitInterrupt(node, source);
+            const interrupt_handle = event.payload.interrupt;
+            break :blk self.waitInterrupt(node, interrupt_handle);
         } else blk: {
             break :blk error.InvalidParameter;
         };
@@ -331,10 +331,8 @@ fn waitThread(self: *Thread, wait_node: *WaitNode, thread_handle: Handle) !?usiz
     return null;
 }
 
-fn waitInterrupt(self: *Thread, wait_node: *WaitNode, source: u32) !?usize {
-    if (!trap.Plic.isValidSource(source))
-        return error.InvalidParameter;
-
+fn waitInterrupt(self: *Thread, wait_node: *WaitNode, interrupt_handle: Handle) !?usize {
+    const source = try self.process.interruptSource(interrupt_handle);
     log.debug("Thread id={d} waiting on interrupt source=0x{x}", .{ self.id, source });
     const hart_index = self.context.hart_index;
     wait_node.payload = .{ .interrupt = .{ .source = source, .next = null } };
@@ -412,10 +410,8 @@ fn waitNodes(self: *Thread) []WaitNode {
     return (&self.wait_nodes)[0..self.wait_events.len];
 }
 
-pub fn ack(self: *Thread, source: u32) !void {
-    if (!trap.Plic.isValidSource(source))
-        return error.InvalidParameter;
-
+pub fn ack(self: *Thread, interrupt_handle: Handle) !void {
+    const source = try self.process.interruptSource(interrupt_handle);
     if (self.unacked_interrupt == source)
         self.unacked_interrupt = null;
     proc.interrupt.complete(self, source);

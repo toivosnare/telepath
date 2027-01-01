@@ -15,6 +15,7 @@ comptime {
 }
 
 extern var disk: virtio.MmioRegisters;
+extern const disk_handle: libt.Handle;
 extern var serial: service.SerialDriver;
 extern var client: Client;
 
@@ -107,7 +108,6 @@ const Client = extern struct {
     response: Channel(BlockDriver.Response, BlockDriver.channel_capacity, .transmit),
 };
 
-const interrupt_source = 0x08;
 const Queue = virtio.Queue(8);
 var queue: Queue = undefined;
 var requests: [Queue.length]Request = undefined;
@@ -194,7 +194,7 @@ pub fn main() !usize {
 
     var wait_events: [2]syscall.WaitEvent = .{
         .{ .tag = .futex, .payload = .{ .futex = .{ .address = &request_channel.empty.state, .expected_value = undefined } } },
-        .{ .tag = .interrupt, .payload = .{ .interrupt = interrupt_source } },
+        .{ .tag = .interrupt, .payload = .{ .interrupt = disk_handle } },
     };
     var used_idx: u16 = 0;
 
@@ -230,7 +230,7 @@ pub fn main() !usize {
                 assert(syscall.unpackResult(syscall.SynchronizeError!usize, wait_events[interrupt_index].result) catch 1 == 0);
 
                 regs.interrupt_acknowledge = @bitCast(regs.interrupt_status);
-                syscall.ack(interrupt_source) catch unreachable;
+                syscall.ack(disk_handle) catch unreachable;
 
                 while (used_idx != queue.used.index) : (used_idx += 1) {
                     const chain_index: Queue.Index = @intCast(queue.used.ring[used_idx % Queue.length].id);

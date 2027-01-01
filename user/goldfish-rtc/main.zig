@@ -41,7 +41,6 @@ pub fn main() !void {
     const writer = serial.tx.writer();
     try writer.writeAll("Initializing goldfish-rtc driver.\n");
 
-    // const interrupt_source = 0x0b;
     const goldfish: *volatile GoldfishRtc = &rtc;
 
     while (true) {

@@ -142,6 +142,7 @@ fn handleSyscall(current_thread: *Thread) noreturn {
         .exit => syscall.exit(current_thread),
         .synchronize => syscall.synchronize(current_thread),
         .ack => syscall.ack(current_thread),
+        .interrupt_allocate => syscall.interruptAllocate(current_thread),
     };
     current_thread.context.a0 = libt.syscall.packResult(result);
     proc.scheduler.scheduleCurrent(current_thread);
